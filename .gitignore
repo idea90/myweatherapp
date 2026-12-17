@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# Built by tools/build-cloudflared.sh (26 MB binary, not committed)
+app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+
+# Built APKs for download
+dist/
