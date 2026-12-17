@@ -88,10 +88,12 @@ class FunnelTunnel(
         if (!bin.exists()) throw IllegalStateException("Tailscale helper missing from APK (${bin.path})")
         val dir = stateDir(context).absolutePath
         val q = RootShell::quote
-        val cmd = "exec env CLOUDFLARED_DNS=${q(dnsServers().joinToString(","))} " +
-            "SSL_CERT_DIR=/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts " +
-            "TS_NO_LOGS_NO_SUPPORT=true HOME=${q(dir)} " +
-            "${q(bin.absolutePath)} -dir ${q(dir)} -hostname ${q(hostname)} -target http://127.0.0.1:$localPort"
+        // Not `env NAME=value path`: Android's install path contains "==" (e.g. /data/app/~~AbC==/...),
+        // and env reads any argument with "=" as a variable, so it would never reach the binary.
+        val cmd = "export CLOUDFLARED_DNS=${q(dnsServers().joinToString(","))}; " +
+            "export SSL_CERT_DIR=/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts; " +
+            "export TS_NO_LOGS_NO_SUPPORT=true; export HOME=${q(dir)}; " +
+            "exec ${q(bin.absolutePath)} -dir ${q(dir)} -hostname ${q(hostname)} -target http://127.0.0.1:$localPort"
         // Make sure no helper from an earlier run is still holding the node.
         RootShell.exec("pkill -f $BINARY; mkdir -p ${q(dir)}")
         onStatus("Starting Tailscale…")
