@@ -126,7 +126,11 @@ private fun HomeScreen() {
                         }
                         Box(Modifier.size(12.dp).clip(RoundedCornerShape(6.dp)).background(dot))
                         Spacer(Modifier.size(8.dp))
-                        Text(if (state.paused && state.phase == Phase.RUNNING) "Paused" else state.status, style = MaterialTheme.typography.bodyLarge)
+                        Text(when {
+                            state.phase != Phase.RUNNING || !state.paused -> state.status
+                            state.autoPaused -> "Paused after $idle min without requests. The URL still works; tap Resume to let Claude in."
+                            else -> "Paused"
+                        }, style = MaterialTheme.typography.bodyLarge)
                     }
                     Text("Backend: " + when (state.root) { true -> "root (granted)"; false -> "root NOT granted"; null -> "root (checked when you start)" },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -176,7 +180,7 @@ private fun HomeScreen() {
                         onClick = { mode = ConnectionMode.LOCAL_ONLY; prefs.mode = mode }, label = { Text("Local only") })
                     Text(
                         when (mode) {
-                            ConnectionMode.QUICK_TUNNEL -> "Gives a public https URL Claude can reach, no account needed. The URL changes each time you start."
+                            ConnectionMode.QUICK_TUNNEL -> "Gives a public https URL Claude can reach, no account needed. The URL changes each time you press Start; Pause keeps it."
                             ConnectionMode.TAILSCALE_FUNNEL -> "A fixed https://<name>.<tailnet>.ts.net URL that stays the same, so you add it in Claude once. " +
                                 "Needs a free Tailscale account with HTTPS and Funnel turned on in the admin console. Encryption ends on this phone."
                             ConnectionMode.LOCAL_ONLY -> "For testing only (adb forward). Claude connects from Anthropic's servers, so it can't reach this."
@@ -197,7 +201,7 @@ private fun HomeScreen() {
                         }) { Text(if (loggedOut) "Logged out of Tailscale" else "Log out of Tailscale") }
                     }
 
-                    Text("Auto-stop after ${if (idle == 0) "never" else "$idle min"} without requests", style = MaterialTheme.typography.bodyMedium)
+                    Text("Auto-pause after ${if (idle == 0) "never" else "$idle min"} without requests (the URL stays the same)", style = MaterialTheme.typography.bodyMedium)
                     Slider(value = idle.toFloat(), onValueChange = { idle = it.toInt() }, valueRange = 0f..60f, steps = 11, enabled = !running,
                         onValueChangeFinished = { prefs.idleMinutes = idle })
 

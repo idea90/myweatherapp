@@ -32,7 +32,7 @@ import java.net.ServerSocket
 
 /**
  * Foreground service that owns the MCP server and the tunnel. Stopping it (button in the app or the
- * notification, or the idle timer) closes both at once.
+ * notification) closes both at once. The idle timer only pauses, so the tunnel and its URL stay up.
  */
 class McpService : Service() {
     companion object {
@@ -60,7 +60,9 @@ class McpService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { shutdown("Stopped"); return START_NOT_STICKY }
             ACTION_TOGGLE_PAUSE -> {
-                AppState.update { it.copy(paused = !it.paused) }
+                // Resuming restarts the idle timer, so it doesn't pause again straight away.
+                lastActivity = System.currentTimeMillis()
+                AppState.update { it.copy(paused = !it.paused, autoPaused = false) }
                 if (server != null) notifyNow()
                 return START_NOT_STICKY
             }
@@ -74,7 +76,7 @@ class McpService : Service() {
         if (server != null) return
         createChannel()
         startForeground(NOTIF_ID, buildNotification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking root…", url = null, action = null, tunnelLog = emptyList(), paused = false) }
+        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking root…", url = null, action = null, tunnelLog = emptyList(), paused = false, autoPaused = false) }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch {
             val prefs = Prefs(this@McpService)
@@ -166,13 +168,19 @@ class McpService : Service() {
         }
     }
 
+    /**
+     * Pauses (not stops) after [minutes] without requests. Stopping would close the tunnel, and a
+     * Cloudflare quick tunnel comes back with a new URL; pausing keeps the URL but refuses tool calls
+     * until the user taps Resume.
+     */
     private fun idleWatch(minutes: Int) = scope.launch {
         if (minutes <= 0) return@launch
         while (isActive) {
             delay(30_000)
-            if (System.currentTimeMillis() - lastActivity > minutes * 60_000L) {
-                shutdown("Stopped after $minutes min without requests")
-                return@launch
+            val s = AppState.ui.value
+            if (!s.paused && System.currentTimeMillis() - lastActivity > minutes * 60_000L) {
+                AppState.update { it.copy(paused = true, autoPaused = true) }
+                notifyNow()
             }
         }
     }
@@ -186,7 +194,7 @@ class McpService : Service() {
 
     private fun shutdown(message: String) {
         cleanup()
-        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, action = null, paused = false) }
+        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, action = null, paused = false, autoPaused = false) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -221,6 +229,7 @@ class McpService : Service() {
     private fun notifyNow() {
         val s = AppState.ui.value
         val text = when {
+            s.autoPaused -> "Paused (no requests for a while). Tap Resume to let Claude in again"
             s.paused -> "Paused: Claude can't see or control the phone"
             s.phase == Phase.RUNNING -> "Claude can see and control this phone"
             else -> s.status

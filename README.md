@@ -15,7 +15,7 @@ Cloudflare tunnel on Android, root-based screenshots and input, and the MCP conn
 | Auth | 256-bit random secret in the URL path (`/mcp/<secret>`). Every other path returns an empty 404. Regenerate button. The secret is never logged. |
 | Backend | Root only (Magisk / KernelSU / APatch), through one long-lived `su` shell. |
 | Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change` |
-| Safety | Fixed block list (this app, root managers, password managers, authenticators, Settings) checked on the server before every screen tool. Refuses to act while the phone is locked. Refuses to type into password fields, and hides their content in the UI tree. Pause/Stop in the notification. Auto-stop after 15 min idle (configurable). |
+| Safety | Fixed block list (this app, root managers, password managers, authenticators, Settings) checked on the server before every screen tool. Refuses to act while the phone is locked. Refuses to type into password fields, and hides their content in the UI tree. Pause/Stop in the notification. Auto-pause after 15 min idle (configurable): the tunnel and URL stay up, tool calls are refused until you tap Resume. |
 | UI | One Material 3 screen with dynamic colour: Start/Stop, status, URL with Copy and QR, Pause, settings, activity log, tunnel log. |
 
 ## Not in this demo (yet)
@@ -43,15 +43,18 @@ Cloudflare tunnel on Android, root-based screenshots and input, and the MCP conn
 
 Claude reaches the connector from Anthropic's servers, so the phone needs internet. A connector added on the web also shows up in the Claude mobile app.
 
-**The quick-tunnel URL changes every time you start the server** (and if the tunnel reconnects). When it changes,
-edit the connector in Claude and paste the new URL. Use Tailscale Funnel for a URL that stays the same.
+**The quick-tunnel URL changes every time you press Start** (and if cloudflared itself has to restart). When it
+changes, edit the connector in Claude and paste the new URL. To keep the same URL, use **Pause** instead of Stop: the
+idle timer also only pauses, so the tunnel stays up and calls are refused until you tap Resume. Use Tailscale Funnel
+for a URL that survives restarts.
 
 ## Tailscale Funnel (fixed URL)
 
 Plain Tailscale can't be used: Claude connects from Anthropic's servers, which aren't in your tailnet. Funnel publishes
 one port of one device on the public internet, so Claude can reach it. The app runs its own small Tailscale node
-(`tools/tsfunnel`, built on Tailscale's open-source `tsnet` library), so it works next to the official Tailscale app and
-doesn't use Android's VPN slot. TLS ends on the phone, so Tailscale relays encrypted traffic it can't read. Log upload
+(`tools/tsfunnel`, built on Tailscale's open-source `tsnet` library), so it doesn't need the official Tailscale app or
+Android's VPN slot. **Turn the official Tailscale app off while using Funnel:** with both on, larger replies
+(screenshots, the TLS handshake) were dropped in testing and calls failed with Bad Gateway. TLS ends on the phone, so Tailscale relays encrypted traffic it can't read. Log upload
 to Tailscale is turned off.
 
 One-time setup:
@@ -115,6 +118,9 @@ as an executable file.
 - **`get_ui_tree` uses `uiautomator dump`.** It takes 1–3 s, fails while the screen animates, and shows little for games and canvas UIs. A later milestone replaces it with an AccessibilityService.
 - **Screenshots of FLAG_SECURE apps come back black.** The tool says so.
 - **Long tasks.** Each screenshot costs Claude context. A full chess game may not fit in one Claude turn: a reason to read the move list as text where the app exposes it.
+- **Tailscale Funnel was less reliable than Cloudflare in testing.** Even with the Tailscale app off, about 1 in 3
+  calls failed with Bad Gateway before reaching the phone (on one Wi-Fi network). Cloudflare passed every call on the same
+  network. Not yet diagnosed; it may depend on the network.
 - **Anyone with the URL controls the phone.** Don't share it. Stop the server when you're not using it.
 
 ## Layout

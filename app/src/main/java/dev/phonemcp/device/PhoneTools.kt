@@ -21,6 +21,8 @@ interface ToolSettings {
     val screenshotScale: Float
     val screenshotQuality: Int
     val paused: Boolean
+    /** True when the pause came from the idle timer rather than the user. */
+    val autoPaused: Boolean
 }
 
 const val SERVER_INSTRUCTIONS = """Phone MCP controls the user's Android phone (main display, root backend).
@@ -63,9 +65,14 @@ class PhoneTools(private val device: PhoneDevice, private val guard: AppGuard, p
         put("readOnlyHint", readOnly); put("destructiveHint", false); put("openWorldHint", true)
     }
 
+    private fun pausedResult() = ToolResult.error(
+        if (settings.autoPaused) "Phone MCP paused itself after a while without requests. Ask the user to tap Resume in the Phone MCP app or its notification; don't retry in a loop."
+        else "The user paused Phone MCP on the phone. Wait for them to resume; don't retry in a loop."
+    )
+
     /** Checks done before any tool that looks at or acts on the screen. Returns an error result or null. */
     private suspend fun gate(acting: Boolean): ToolResult? {
-        if (settings.paused) return ToolResult.error("The user paused Phone MCP on the phone. Wait for them to resume; don't retry in a loop.")
+        if (settings.paused) return pausedResult()
         if (acting && device.isLocked()) return ToolResult.error("The phone is locked. Ask the user to unlock it. Phone MCP never enters PINs or passwords.")
         guard.reasonBlocked(device.foregroundPackage())?.let { return ToolResult.error(it) }
         return null
@@ -229,7 +236,7 @@ class PhoneTools(private val device: PhoneDevice, private val guard: AppGuard, p
         }, readOnly = false) { args ->
         val key = args.str("key")?.lowercase() ?: throw IllegalArgumentException("missing 'key'")
         val code = keys[key] ?: return@tool ToolResult.error("Unknown key '$key'.")
-        if (settings.paused) return@tool ToolResult.error("The user paused Phone MCP on the phone.")
+        if (settings.paused) return@tool pausedResult()
         if (key != "wakeup") gate(acting = true)?.let { return@tool it }
         device.keyEvent(code)
         actionResult("Pressed $key.", args)
@@ -250,7 +257,7 @@ class PhoneTools(private val device: PhoneDevice, private val guard: AppGuard, p
         "Opens an app by package name (from list_apps) on the main screen.",
         schema(listOf("package")) { prop("package", "string", "Package name, e.g. org.lichess.mobileV2"); screenshotAfterProp() },
         readOnly = false) { args ->
-        if (settings.paused) return@tool ToolResult.error("The user paused Phone MCP on the phone.")
+        if (settings.paused) return@tool pausedResult()
         if (device.isLocked()) return@tool ToolResult.error("The phone is locked. Ask the user to unlock it.")
         val pkg = args.str("package") ?: throw IllegalArgumentException("missing 'package'")
         guard.reasonBlocked(pkg)?.let { return@tool ToolResult.error(it) }
@@ -262,7 +269,7 @@ class PhoneTools(private val device: PhoneDevice, private val guard: AppGuard, p
     private fun closeApp() = tool("close_app", "Close app",
         "Force-stops an app. Unsaved work in it is lost.",
         schema(listOf("package")) { prop("package", "string", "Package name") }, readOnly = false) { args ->
-        if (settings.paused) return@tool ToolResult.error("The user paused Phone MCP on the phone.")
+        if (settings.paused) return@tool pausedResult()
         val pkg = args.str("package") ?: throw IllegalArgumentException("missing 'package'")
         guard.reasonBlocked(pkg)?.let { return@tool ToolResult.error(it) }
         device.closeApp(pkg)
@@ -288,7 +295,7 @@ class PhoneTools(private val device: PhoneDevice, private val guard: AppGuard, p
         var changed = false
         var prev = base
         while (System.currentTimeMillis() < deadline) {
-            if (settings.paused) return@tool ToolResult.error("The user paused Phone MCP on the phone.")
+            if (settings.paused) return@tool pausedResult()
             delay(400)
             val cur = device.thumbnail()
             if (!changed) {

@@ -21,6 +21,8 @@ data class UiState(
     /** Full connector URL including the secret. Never logged. */
     val url: String? = null,
     val paused: Boolean = false,
+    /** The idle timer paused it (the tunnel and URL stay up). */
+    val autoPaused: Boolean = false,
     /** A link the user must open to continue (Tailscale login, enable Funnel). */
     val action: ActionLink? = null,
     val root: Boolean? = null,
@@ -36,6 +38,7 @@ object AppState : ToolSettings {
     fun update(f: (UiState) -> UiState) = _ui.update(f)
 
     override val paused get() = _ui.value.paused
+    override val autoPaused get() = _ui.value.autoPaused
     override var screenshotScale: Float = 0.5f
     override var screenshotQuality: Int = 60
 
