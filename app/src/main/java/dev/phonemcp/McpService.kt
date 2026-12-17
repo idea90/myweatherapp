@@ -132,6 +132,12 @@ class McpService : Service() {
                             }
                         },
                         onLog = AppState::addTunnelLog,
+                        onStatus = { msg ->
+                            if (AppState.ui.value.phase != Phase.RUNNING) {
+                                AppState.update { it.copy(status = msg) }
+                                notifyNow()
+                            }
+                        },
                     ).also { it.start() }
                 }
             }
