@@ -28,7 +28,7 @@ class UiNode(val id: Int, val label: String, val cls: String, val clickable: Boo
     val cy get() = (top + bottom) / 2
 }
 
-/** Everything that touches the phone. Main display only in this demo. */
+/** Everything that touches the phone. Main display only for now. */
 class PhoneDevice(private val context: Context) {
 
     /** Scale of the most recent screenshot; tool coordinates are in that image's pixels. */

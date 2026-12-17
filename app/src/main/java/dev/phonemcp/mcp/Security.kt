@@ -27,7 +27,7 @@ object Secrets {
  * Apps Claude may not see or touch. Checked on the server, before every tool that reads or acts on
  * the screen, against the app in the foreground at that moment.
  *
- * Demo limitation: a fixed list of package names. Banking apps differ by country and bank, so they
+ * Limitation for now: a fixed list of package names. Banking apps differ by country and bank, so they
  * are not listed; the full design has an editable per-app allowlist instead.
  */
 class AppGuard(private val blocked: Set<String>) {
@@ -50,7 +50,7 @@ class AppGuard(private val blocked: Set<String>) {
             // Authenticators
             "com.beemdevelopment.aegis", "org.fedorahosted.freeotp", "org.liberty.android.freeotpplus",
             "com.google.android.apps.authenticator2", "com.azure.authenticator", "com.authy.authy", "com.twofasapp",
-            // System settings for this demo (would let Claude change permissions)
+            // System settings (would let Claude change permissions)
             "com.android.settings",
         ))
     }

@@ -1,6 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Release signing key, kept out of git (public repo). See README "Signing key".
+val keystoreDir = rootProject.file("keystore")
+val keystoreProps = Properties().apply {
+    val f = File(keystoreDir, "keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -13,15 +22,28 @@ android {
         applicationId = "dev.phonemcp"
         minSdk = 31
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.2.3-demo"
+        versionCode = 9
+        versionName = "0.3.0"
         // cloudflared is built for arm64 only (Pixel 9).
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    signingConfigs {
+        if (keystoreProps.isNotEmpty()) {
+            create("release") {
+                storeFile = File(keystoreDir, keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // Off: the APK is almost all the two Go binaries, and shrinking risks breaking Ktor at runtime.
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

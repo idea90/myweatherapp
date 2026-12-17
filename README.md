@@ -1,12 +1,12 @@
-# Phone MCP (demo)
+# Phone MCP
 
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You tap **Start MCP**, copy the URL, and add it in Claude as a custom connector.
 
-This is the **first demo slice** (roughly milestone 1 of the full plan), built to test the risky parts early:
-Cloudflare tunnel on Android, root-based screenshots and input, and the MCP connection to Claude.
+Version 0.3.0. It works day to day on a rooted Pixel 9 (crDroid) with Claude's custom connectors. It is still 0.x
+because the planned on-phone approvals and per-app allowlist aren't built yet (see below).
 
-## What works in this demo
+## What works
 
 | Area | Status |
 |---|---|
@@ -18,7 +18,7 @@ Cloudflare tunnel on Android, root-based screenshots and input, and the MCP conn
 | Safety | Fixed block list (this app, root managers, password managers, authenticators, Settings) checked on the server before every screen tool. Refuses to act while the phone is locked. Refuses to type into password fields, and hides their content in the UI tree. Pause/Stop in the notification. Auto-pause after 15 min idle (configurable): the tunnel and URL stay up, tool calls are refused until you tap Resume. |
 | UI | One Material 3 screen with dynamic colour: Start/Stop, status, URL with Copy and QR, Pause, settings, activity log, tunnel log. |
 
-## Not in this demo (yet)
+## Not built yet
 
 - Virtual display, floating preview, floating chat bubble, `wait_for_user` / `say`, takeover detection
 - Shizuku backend (root only for now)
@@ -29,7 +29,9 @@ Cloudflare tunnel on Android, root-based screenshots and input, and the MCP conn
 
 ## Install
 
-1. Download `PhoneMCP-demo.apk` and install it (`adb install PhoneMCP-demo.apk`, or open the file on the phone).
+1. Download `PhoneMCP-<version>.apk` and install it (`adb install PhoneMCP-0.3.0.apk`, or open the file on the phone).
+   Updates install over the old version and keep your settings, as long as they're signed with the same key (see
+   [Signing key](#signing-key)).
 2. Open **Phone MCP** and allow notifications.
 3. Tap **Start MCP**. Your root manager asks to grant root: allow it.
 4. Wait for status **Running** and a `https://….trycloudflare.com/mcp/…` URL (usually 5–15 s).
@@ -71,17 +73,17 @@ The first time, the public DNS name can take a few minutes to start working. Lat
 The helper runs as root (an ordinary app process may not be allowed to read the network interface list Tailscale
 needs), exits when the app closes its input, and is also killed by name on Stop.
 
-## Test plan for this demo
+## Tested on the phone
 
-Please try these in order and tell me what happened. Copy the **tunnel log** from the app if something fails.
+Through Claude's connector on a Pixel 9 (December 2026):
 
-1. **Tunnel**: does Start reach *Running* with a trycloudflare URL?
-2. **Connector**: does Claude add it without asking for OAuth, and does a screenshot come back?
-3. **Control**: *"Open the Clock app and start a 1-minute timer."*
-4. **Lao text**: *"Open Notes and type ສະບາຍດີ."*
-5. **Waiting**: *"Play chess with me on Lichess against the computer."* (needs the Lichess app or the website in a browser).
-   Watch whether Claude reads the board correctly from screenshots, and how many moves it gets through before the turn ends.
-6. **Blocking**: with Magisk/KernelSU or a password manager open, ask for a screenshot. It should refuse.
+| Check | Cloudflare | Tailscale Funnel |
+|---|---|---|
+| Device state, UI tree, list apps | ✅ | ✅ |
+| Screenshots at 0.1, 0.25 and 0.5 scale | ✅ | ✅ (only with the official Tailscale app off) |
+| Open Clock, read it as text, tap the Stopwatch tab, verify with a screenshot | ✅ | ⚠️ about 1 call in 3 failed with Bad Gateway |
+
+Still to test: Lao text input, long waits (`wait_for_screen_change` in a game), the block list, auto-pause and Resume.
 
 ## Testing without Claude (local only mode)
 
@@ -99,9 +101,19 @@ Needs JDK 17+, the Android SDK (platform 37.2), and Go for the tunnel binary.
 ```bash
 tools/build-cloudflared.sh          # builds app/src/main/jniLibs/arm64-v8a/libcloudflared.so (~26 MB)
 tools/build-tsfunnel.sh             # builds app/src/main/jniLibs/arm64-v8a/libtsfunnel.so (~21 MB)
-./gradlew testDebugUnitTest assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest assembleRelease
+# APK: app/build/outputs/apk/release/app-release.apk
 ```
+
+### Signing key
+
+Android only installs an update over the app if both are signed with the same key. The key is **not in this repository**
+(it is public). Keep `keystore/phonemcp-release.jks` and `keystore/keystore.properties` somewhere safe and private, and
+put both in a `keystore/` folder at the repo root before building a release. Without them, `assembleRelease` makes an
+unsigned APK, and a build signed with any other key can only be installed after uninstalling the app, which loses the
+secret, the Tailscale login and the root grant.
+
+The key is the one the early `-demo` builds were signed with, so 0.3.0 installs over them.
 
 ### Why cloudflared is built from source
 

@@ -104,7 +104,7 @@ private fun HomeScreen() {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Phone MCP", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            Text("Demo build: root backend, main display only.", style = MaterialTheme.typography.bodyMedium,
+            Text("Version ${BuildConfig.VERSION_NAME}: root backend, main display only.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             // Big start/stop
