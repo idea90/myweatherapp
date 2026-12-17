@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.update
 
 enum class ConnectionMode { QUICK_TUNNEL, TAILSCALE_FUNNEL, LOCAL_ONLY }
 
+data class ActionLink(val title: String, val text: String, val button: String, val url: String)
+
 enum class Phase { STOPPED, STARTING, RUNNING, ERROR }
 
 data class UiState(
@@ -19,8 +21,8 @@ data class UiState(
     /** Full connector URL including the secret. Never logged. */
     val url: String? = null,
     val paused: Boolean = false,
-    /** Tailscale login link while the Funnel device still needs logging in. */
-    val loginUrl: String? = null,
+    /** A link the user must open to continue (Tailscale login, enable Funnel). */
+    val action: ActionLink? = null,
     val root: Boolean? = null,
     val activity: List<ToolCallRecord> = emptyList(),
     val tunnelLog: List<String> = emptyList(),

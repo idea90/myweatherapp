@@ -57,10 +57,10 @@ to Tailscale is turned off.
 One-time setup:
 
 1. Create a free account at tailscale.com (GitHub, Microsoft, Apple and other sign-ins work; Google isn't needed).
-2. In the admin console: **DNS** page, turn on **HTTPS Certificates**; then turn on **Funnel** (it adds a `funnel`
-   node attribute to your access policy).
-3. In Phone MCP choose **Tailscale Funnel**, optionally change the device name, and tap **Start MCP**.
-4. Tap **Open login page** and log in. The phone appears in your tailnet as `phone-mcp`.
+2. In Phone MCP choose **Tailscale Funnel**, optionally change the device name, and tap **Start MCP**.
+3. Tap **Open login page** and log in. The phone appears in your tailnet as `phone-mcp`.
+4. If Funnel isn't on for your tailnet yet, the app shows **Enable Funnel**: tap it and confirm on Tailscale's page
+   (it turns on HTTPS certificates and Funnel, like `tailscale funnel` does). The app continues by itself.
 5. When the status says Running, copy the URL and add it in Claude once.
 
 The first time, the public DNS name can take a few minutes to start working. Later starts reuse the login and the URL.

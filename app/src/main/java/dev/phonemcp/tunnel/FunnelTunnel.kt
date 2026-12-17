@@ -2,6 +2,7 @@ package dev.phonemcp.tunnel
 
 import android.content.Context
 import android.net.ConnectivityManager
+import dev.phonemcp.ActionLink
 import dev.phonemcp.device.RootShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,7 @@ class FunnelTunnel(
     private val hostname: String,
     private val scope: CoroutineScope,
     private val onUrl: (String?) -> Unit,
-    private val onLogin: (String?) -> Unit,
+    private val onAction: (ActionLink?) -> Unit,
     private val onLog: (String) -> Unit,
     private val onStatus: (String) -> Unit,
 ) : Tunnel {
@@ -72,7 +73,7 @@ class FunnelTunnel(
                     onLog("funnel error: ${e.message}")
                 }
                 onUrl(null)
-                onLogin(null)
+                onAction(null)
                 if (!isActive) break
                 if (System.currentTimeMillis() - startedAt > 120_000) backoffMs = 10_000L
                 onStatus((error ?: "Tailscale helper stopped.") + " Retrying in ${backoffMs / 1000}s.")
@@ -112,12 +113,25 @@ class FunnelTunnel(
                                 when (value) {
                                     "NeedsLogin" -> onStatus("Log in to Tailscale to continue (button below).")
                                     "NeedsMachineAuth" -> onStatus("Approve this device in the Tailscale admin console.")
-                                    "Running" -> onStatus("Logged in. Turning on Funnel and getting a certificate…")
+                                    "Running" -> { onAction(null); onStatus("Logged in. Turning on Funnel…") }
+                                    "FunnelEnabled" -> { onAction(null); onStatus("Funnel enabled. Getting a certificate…") }
                                     else -> onStatus("Tailscale: $value…")
                                 }
                             }
-                            "PHONEMCP_LOGIN" -> { onLog("login link received"); onLogin(value) }
-                            "PHONEMCP_URL" -> { onLogin(null); onUrl(value) }
+                            "PHONEMCP_LOGIN" -> {
+                                onLog("login link received")
+                                onAction(ActionLink("Log in to Tailscale",
+                                    "Sign in with the account whose tailnet this phone should join. You only do this once.",
+                                    "Open login page", value))
+                            }
+                            "PHONEMCP_ENABLE" -> {
+                                onLog("Funnel enable link received")
+                                onStatus("One more step: tap Enable Funnel below and confirm.")
+                                onAction(ActionLink("Turn on Funnel",
+                                    "Opens a Tailscale page that turns on HTTPS and Funnel for your tailnet. Confirm there and come back; this continues by itself.",
+                                    "Enable Funnel", value))
+                            }
+                            "PHONEMCP_URL" -> { onAction(null); onUrl(value) }
                             "PHONEMCP_ERROR" -> { error = value; onLog("error: $value") }
                             else -> onLog(line.take(300))
                         }
@@ -150,6 +164,6 @@ class FunnelTunnel(
         // Off the main thread: the root shell may be busy with a tool call.
         Thread { runBlocking { runCatching { RootShell.exec("pkill -f $BINARY", timeoutMs = 10_000) } } }.start()
         onUrl(null)
-        onLogin(null)
+        onAction(null)
     }
 }

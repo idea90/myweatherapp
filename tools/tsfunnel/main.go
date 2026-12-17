@@ -9,6 +9,7 @@
 //
 //	PHONEMCP_STATE <backend state>   e.g. NeedsLogin, Starting, Running
 //	PHONEMCP_LOGIN <url>             open this to log the device in
+//	PHONEMCP_ENABLE <url>            open this to turn on HTTPS + Funnel for the tailnet (one click)
 //	PHONEMCP_URL <https url>         public base URL, ready for requests
 //	PHONEMCP_ERROR <message>         fatal; the process exits after printing it
 //
@@ -33,6 +34,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/envknob"
 	"tailscale.com/net/netns"
+	"tailscale.com/tailcfg/nodecap"
 	"tailscale.com/tsnet"
 )
 
@@ -106,12 +108,23 @@ func main() {
 	ready := make(chan struct{})
 	go reportLogin(lc, ready)
 
-	// Blocks until the device is logged in, then turns Funnel on for :443.
+	// Wait until the device is logged in.
+	if _, err := srv.Up(context.Background()); err != nil {
+		fatal("Tailscale: " + err.Error())
+	}
+	close(ready)
+	emit("STATE", "Running")
+
+	// Same flow as `tailscale funnel`: if HTTPS/Funnel aren't allowed yet, Tailscale gives a link
+	// to a page that turns them on, then we wait for the permission to arrive.
+	if err := enableFunnel(lc); err != nil {
+		fatal(explain(err))
+	}
+
 	ln, err := srv.ListenFunnel("tcp", ":443", tsnet.FunnelOnly())
 	if err != nil {
 		fatal(explain(err))
 	}
-	close(ready)
 
 	domains := srv.CertDomains()
 	if len(domains) == 0 {
@@ -136,6 +149,50 @@ func main() {
 	if !errors.Is(err, http.ErrServerClosed) {
 		fatal("serving: " + err.Error())
 	}
+}
+
+// enableFunnel makes sure this device may use HTTPS certificates and Funnel. When it may not,
+// it prints the enable link from Tailscale and waits (up to 30 minutes) for the user to click it.
+func enableFunnel(lc *local.Client) error {
+	hasCaps := func() (bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		st, err := lc.StatusWithoutPeers(ctx)
+		if err != nil {
+			return false, err
+		}
+		return st.Self != nil && st.Self.HasCap(nodecap.HTTPS) && st.Self.HasCap(nodecap.Funnel), nil
+	}
+	if ok, err := hasCaps(); err != nil || ok {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	info, err := lc.QueryFeature(ctx, "funnel")
+	cancel()
+	if err != nil {
+		return fmt.Errorf("asking Tailscale how to enable Funnel: %w", err)
+	}
+	if info.Complete {
+		return nil
+	}
+	if info.URL == "" {
+		// No link for this user (e.g. not an admin of the tailnet).
+		msg := strings.TrimSpace(info.Text)
+		if msg == "" {
+			msg = "Funnel isn't enabled for this tailnet, and Tailscale gave no link to enable it. Ask the tailnet admin to enable it."
+		}
+		return errors.New(msg)
+	}
+	emit("ENABLE", info.URL)
+	deadline := time.Now().Add(30 * time.Minute)
+	for time.Now().Before(deadline) {
+		time.Sleep(2 * time.Second)
+		if ok, err := hasCaps(); err == nil && ok {
+			emit("STATE", "FunnelEnabled")
+			return nil
+		}
+	}
+	return errors.New("timed out waiting for Funnel to be enabled")
 }
 
 // reportLogin prints the backend state and, when needed, the login URL until the node is up.

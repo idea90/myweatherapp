@@ -131,16 +131,15 @@ private fun HomeScreen() {
                     Text("Backend: " + when (state.root) { true -> "root (granted)"; false -> "root NOT granted"; null -> "root (checked when you start)" },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                    state.loginUrl?.let { login ->
-                        Text("Log in to Tailscale", style = MaterialTheme.typography.labelLarge)
-                        Text("Sign in with the account whose tailnet this phone should join. You only do this once.",
-                            style = MaterialTheme.typography.bodySmall)
+                    state.action?.let { a ->
+                        Text(a.title, style = MaterialTheme.typography.labelLarge)
+                        Text(a.text, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
-                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(login))) }
-                            }) { Text("Open login page") }
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.url))) }
+                            }) { Text(a.button) }
                             OutlinedButton(onClick = {
-                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tailscale login", login))
+                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(a.title, a.url))
                             }) { Text("Copy link") }
                         }
                     }

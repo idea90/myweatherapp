@@ -74,7 +74,7 @@ class McpService : Service() {
         if (server != null) return
         createChannel()
         startForeground(NOTIF_ID, buildNotification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking root…", url = null, loginUrl = null, tunnelLog = emptyList(), paused = false) }
+        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking root…", url = null, action = null, tunnelLog = emptyList(), paused = false) }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch {
             val prefs = Prefs(this@McpService)
@@ -124,7 +124,7 @@ class McpService : Service() {
                 ConnectionMode.TAILSCALE_FUNNEL -> {
                     tunnel = FunnelTunnel(this@McpService, port, FunnelTunnel.cleanHostname(prefs.tsHostname), scope,
                         onUrl = urlHandler(path, fixedUrl = true),
-                        onLogin = { url -> AppState.update { it.copy(loginUrl = url) } },
+                        onAction = { a -> AppState.update { it.copy(action = a) } },
                         onLog = AppState::addTunnelLog,
                         onStatus = ::setWaitingStatus,
                     ).also { it.start() }
@@ -178,7 +178,7 @@ class McpService : Service() {
     }
 
     private fun fail(message: String) {
-        AppState.update { it.copy(phase = Phase.ERROR, status = message, url = null, loginUrl = null) }
+        AppState.update { it.copy(phase = Phase.ERROR, status = message, url = null, action = null) }
         cleanup()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -186,7 +186,7 @@ class McpService : Service() {
 
     private fun shutdown(message: String) {
         cleanup()
-        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, loginUrl = null, paused = false) }
+        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, action = null, paused = false) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
