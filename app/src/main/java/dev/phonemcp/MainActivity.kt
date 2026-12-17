@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,6 +33,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -46,6 +49,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +61,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.phonemcp.tunnel.FunnelTunnel
+import kotlinx.coroutines.launch
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import java.text.SimpleDateFormat
@@ -125,6 +131,20 @@ private fun HomeScreen() {
                     Text("Backend: " + when (state.root) { true -> "root (granted)"; false -> "root NOT granted"; null -> "root (checked when you start)" },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+                    state.loginUrl?.let { login ->
+                        Text("Log in to Tailscale", style = MaterialTheme.typography.labelLarge)
+                        Text("Sign in with the account whose tailnet this phone should join. You only do this once.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(login))) }
+                            }) { Text("Open login page") }
+                            OutlinedButton(onClick = {
+                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tailscale login", login))
+                            }) { Text("Copy link") }
+                        }
+                    }
+
                     state.url?.let { url ->
                         Text("Connector URL (keep it secret: anyone with it controls your phone)", style = MaterialTheme.typography.labelLarge)
                         Text(url, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
@@ -150,13 +170,33 @@ private fun HomeScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = mode == ConnectionMode.QUICK_TUNNEL, enabled = !running,
                             onClick = { mode = ConnectionMode.QUICK_TUNNEL; prefs.mode = mode }, label = { Text("Cloudflare quick tunnel") })
-                        FilterChip(selected = mode == ConnectionMode.LOCAL_ONLY, enabled = !running,
-                            onClick = { mode = ConnectionMode.LOCAL_ONLY; prefs.mode = mode }, label = { Text("Local only") })
+                        FilterChip(selected = mode == ConnectionMode.TAILSCALE_FUNNEL, enabled = !running,
+                            onClick = { mode = ConnectionMode.TAILSCALE_FUNNEL; prefs.mode = mode }, label = { Text("Tailscale Funnel") })
                     }
+                    FilterChip(selected = mode == ConnectionMode.LOCAL_ONLY, enabled = !running,
+                        onClick = { mode = ConnectionMode.LOCAL_ONLY; prefs.mode = mode }, label = { Text("Local only") })
                     Text(
-                        if (mode == ConnectionMode.QUICK_TUNNEL) "Gives a public https URL Claude can reach. The URL changes each time you start."
-                        else "For testing only (adb forward). Claude connects from Anthropic's servers, so it can't reach this.",
+                        when (mode) {
+                            ConnectionMode.QUICK_TUNNEL -> "Gives a public https URL Claude can reach, no account needed. The URL changes each time you start."
+                            ConnectionMode.TAILSCALE_FUNNEL -> "A fixed https://<name>.<tailnet>.ts.net URL that stays the same, so you add it in Claude once. " +
+                                "Needs a free Tailscale account with HTTPS and Funnel turned on in the admin console. Encryption ends on this phone."
+                            ConnectionMode.LOCAL_ONLY -> "For testing only (adb forward). Claude connects from Anthropic's servers, so it can't reach this."
+                        },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (mode == ConnectionMode.TAILSCALE_FUNNEL) {
+                        var host by remember { mutableStateOf(prefs.tsHostname) }
+                        OutlinedTextField(
+                            value = host, enabled = !running, singleLine = true,
+                            onValueChange = { host = it; prefs.tsHostname = FunnelTunnel.cleanHostname(it) },
+                            label = { Text("Device name (first part of the URL)") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val scope = rememberCoroutineScope()
+                        var loggedOut by remember { mutableStateOf(false) }
+                        TextButton(enabled = !running, onClick = {
+                            scope.launch { FunnelTunnel.logout(ctx); loggedOut = true }
+                        }) { Text(if (loggedOut) "Logged out of Tailscale" else "Log out of Tailscale") }
+                    }
 
                     Text("Auto-stop after ${if (idle == 0) "never" else "$idle min"} without requests", style = MaterialTheme.typography.bodyMedium)
                     Slider(value = idle.toFloat(), onValueChange = { idle = it.toInt() }, valueRange = 0f..60f, steps = 11, enabled = !running,

@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class ConnectionMode { QUICK_TUNNEL, LOCAL_ONLY }
+enum class ConnectionMode { QUICK_TUNNEL, TAILSCALE_FUNNEL, LOCAL_ONLY }
 
 enum class Phase { STOPPED, STARTING, RUNNING, ERROR }
 
@@ -19,6 +19,8 @@ data class UiState(
     /** Full connector URL including the secret. Never logged. */
     val url: String? = null,
     val paused: Boolean = false,
+    /** Tailscale login link while the Funnel device still needs logging in. */
+    val loginUrl: String? = null,
     val root: Boolean? = null,
     val activity: List<ToolCallRecord> = emptyList(),
     val tunnelLog: List<String> = emptyList(),
@@ -51,6 +53,10 @@ class Prefs(context: Context) {
     var mode: ConnectionMode
         get() = runCatching { ConnectionMode.valueOf(p.getString("mode", null) ?: "") }.getOrDefault(ConnectionMode.QUICK_TUNNEL)
         set(v) = p.edit().putString("mode", v.name).apply()
+
+    var tsHostname: String
+        get() = p.getString("ts_hostname", null) ?: "phone-mcp"
+        set(v) = p.edit().putString("ts_hostname", v).apply()
 
     var idleMinutes: Int
         get() = p.getInt("idle_minutes", 15)

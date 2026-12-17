@@ -11,7 +11,7 @@ Cloudflare tunnel on Android, root-based screenshots and input, and the MCP conn
 | Area | Status |
 |---|---|
 | MCP server | Streamable HTTP on `127.0.0.1` only, JSON responses (no SSE). Serves the current spec (2026-07-28, stateless) and the older handshake versions (2025-03-26 → 2025-11-25) on the same endpoint. |
-| Connection | Built-in Cloudflare **quick tunnel** (random `https://….trycloudflare.com` URL, no account). **Local only** mode for testing with `adb forward`. |
+| Connection | Built-in Cloudflare **quick tunnel** (random `https://….trycloudflare.com` URL, no account). **Tailscale Funnel** (fixed `https://<name>.<tailnet>.ts.net` URL, free Tailscale account). **Local only** mode for testing with `adb forward`. |
 | Auth | 256-bit random secret in the URL path (`/mcp/<secret>`). Every other path returns an empty 404. Regenerate button. The secret is never logged. |
 | Backend | Root only (Magisk / KernelSU / APatch), through one long-lived `su` shell. |
 | Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change` |
@@ -22,7 +22,7 @@ Cloudflare tunnel on Android, root-based screenshots and input, and the MCP conn
 
 - Virtual display, floating preview, floating chat bubble, `wait_for_user` / `say`, takeover detection
 - Shizuku backend (root only for now)
-- Named tunnel with your own domain (so the URL is permanent), Tailscale Funnel
+- Cloudflare named tunnel with your own domain
 - Editable per-app allowlist, on-phone approvals, persistent activity log with thumbnails
 - Notifications, macros, shell/logcat/settings tools
 - OAuth
@@ -44,7 +44,29 @@ Cloudflare tunnel on Android, root-based screenshots and input, and the MCP conn
 Claude reaches the connector from Anthropic's servers, so the phone needs internet. A connector added on the web also shows up in the Claude mobile app.
 
 **The quick-tunnel URL changes every time you start the server** (and if the tunnel reconnects). When it changes,
-edit the connector in Claude and paste the new URL. A named tunnel fixes this in a later milestone.
+edit the connector in Claude and paste the new URL. Use Tailscale Funnel for a URL that stays the same.
+
+## Tailscale Funnel (fixed URL)
+
+Plain Tailscale can't be used: Claude connects from Anthropic's servers, which aren't in your tailnet. Funnel publishes
+one port of one device on the public internet, so Claude can reach it. The app runs its own small Tailscale node
+(`tools/tsfunnel`, built on Tailscale's open-source `tsnet` library), so it works next to the official Tailscale app and
+doesn't use Android's VPN slot. TLS ends on the phone, so Tailscale relays encrypted traffic it can't read. Log upload
+to Tailscale is turned off.
+
+One-time setup:
+
+1. Create a free account at tailscale.com (GitHub, Microsoft, Apple and other sign-ins work; Google isn't needed).
+2. In the admin console: **DNS** page, turn on **HTTPS Certificates**; then turn on **Funnel** (it adds a `funnel`
+   node attribute to your access policy).
+3. In Phone MCP choose **Tailscale Funnel**, optionally change the device name, and tap **Start MCP**.
+4. Tap **Open login page** and log in. The phone appears in your tailnet as `phone-mcp`.
+5. When the status says Running, copy the URL and add it in Claude once.
+
+The first time, the public DNS name can take a few minutes to start working. Later starts reuse the login and the URL.
+**Log out of Tailscale** in the app forgets the login; remove the device in the admin console too if you want it gone.
+The helper runs as root (an ordinary app process may not be allowed to read the network interface list Tailscale
+needs), exits when the app closes its input, and is also killed by name on Stop.
 
 ## Test plan for this demo
 
@@ -73,6 +95,7 @@ Needs JDK 17+, the Android SDK (platform 37.2), and Go for the tunnel binary.
 
 ```bash
 tools/build-cloudflared.sh          # builds app/src/main/jniLibs/arm64-v8a/libcloudflared.so (~26 MB)
+tools/build-tsfunnel.sh             # builds app/src/main/jniLibs/arm64-v8a/libtsfunnel.so (~21 MB)
 ./gradlew testDebugUnitTest assembleDebug
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -104,8 +127,9 @@ app/src/main/java/dev/phonemcp/
   device/RootShell.kt   persistent su shell
   device/PhoneDevice.kt screenshots, UI tree, input, apps, device state
   device/PhoneTools.kt  the MCP tools and their descriptions
-  tunnel/QuickTunnel.kt runs cloudflared, parses the URL, restarts with backoff
+  tunnel/QuickTunnel.kt runs cloudflared, parses the URL, restarts with backoff (10 min on a Cloudflare 429)
+  tunnel/FunnelTunnel.kt runs the Tailscale Funnel helper as root, shows the login link and the fixed URL
   McpService.kt         foreground service: server + tunnel + idle timer + notification
   MainActivity.kt       Compose UI
-tools/                  cloudflared build script and DNS patch
+tools/                  build scripts, cloudflared DNS patch, tsfunnel (Go helper for Tailscale Funnel)
 ```

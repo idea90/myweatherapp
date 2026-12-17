@@ -28,7 +28,7 @@ class QuickTunnel(
     private val onLog: (String) -> Unit,
     /** Human-readable status while not connected (waiting, rate limited...). */
     private val onStatus: (String) -> Unit = {},
-) {
+) : Tunnel {
     private var job: Job? = null
     @Volatile private var process: Process? = null
 
@@ -43,7 +43,7 @@ class QuickTunnel(
         private const val RATE_LIMIT_WAIT_MS = 10 * 60_000L
     }
 
-    fun start() {
+    override fun start() {
         if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
             var backoffMs = MIN_BACKOFF_MS
@@ -118,7 +118,7 @@ class QuickTunnel(
         return (fromSystem + listOf("1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53")).distinct()
     }
 
-    fun stop() {
+    override fun stop() {
         job?.cancel()
         job = null
         process?.destroy()

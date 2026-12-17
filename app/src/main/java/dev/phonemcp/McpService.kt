@@ -18,7 +18,9 @@ import dev.phonemcp.mcp.AppGuard
 import dev.phonemcp.mcp.HttpServer
 import dev.phonemcp.mcp.McpHandler
 import dev.phonemcp.mcp.Secrets
+import dev.phonemcp.tunnel.FunnelTunnel
 import dev.phonemcp.tunnel.QuickTunnel
+import dev.phonemcp.tunnel.Tunnel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,7 +50,7 @@ class McpService : Service() {
 
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var server: HttpServer? = null
-    private var tunnel: QuickTunnel? = null
+    private var tunnel: Tunnel? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var lastActivity = System.currentTimeMillis()
 
@@ -72,7 +74,7 @@ class McpService : Service() {
         if (server != null) return
         createChannel()
         startForeground(NOTIF_ID, buildNotification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking root…", url = null, tunnelLog = emptyList(), paused = false) }
+        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking root…", url = null, loginUrl = null, tunnelLog = emptyList(), paused = false) }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch {
             val prefs = Prefs(this@McpService)
@@ -113,35 +115,54 @@ class McpService : Service() {
                 }
                 ConnectionMode.QUICK_TUNNEL -> {
                     AppState.update { it.copy(status = "Opening Cloudflare tunnel…") }
-                    var previousUrl: String? = null
                     tunnel = QuickTunnel(this@McpService, port, scope,
-                        onUrl = { base ->
-                            if (base == null) {
-                                if (AppState.ui.value.phase == Phase.RUNNING) {
-                                    AppState.update { it.copy(phase = Phase.STARTING, url = null, status = "Tunnel dropped; reconnecting…") }
-                                    notifyNow()
-                                }
-                            } else {
-                                val changed = previousUrl != null && previousUrl != base
-                                previousUrl = base
-                                AppState.update {
-                                    it.copy(phase = Phase.RUNNING, url = base + path,
-                                        status = if (changed) "Reconnected with a NEW URL. Update the connector in Claude." else "Running. Add this URL in Claude as a custom connector.")
-                                }
-                                notifyNow()
-                            }
-                        },
+                        onUrl = urlHandler(path, fixedUrl = false),
                         onLog = AppState::addTunnelLog,
-                        onStatus = { msg ->
-                            if (AppState.ui.value.phase != Phase.RUNNING) {
-                                AppState.update { it.copy(status = msg) }
-                                notifyNow()
-                            }
-                        },
+                        onStatus = ::setWaitingStatus,
+                    ).also { it.start() }
+                }
+                ConnectionMode.TAILSCALE_FUNNEL -> {
+                    tunnel = FunnelTunnel(this@McpService, port, FunnelTunnel.cleanHostname(prefs.tsHostname), scope,
+                        onUrl = urlHandler(path, fixedUrl = true),
+                        onLogin = { url -> AppState.update { it.copy(loginUrl = url) } },
+                        onLog = AppState::addTunnelLog,
+                        onStatus = ::setWaitingStatus,
                     ).also { it.start() }
                 }
             }
             idleWatch(prefs.idleMinutes)
+        }
+    }
+
+    /** Shows a status message while not connected (a connected state keeps its own message). */
+    private fun setWaitingStatus(msg: String) {
+        if (AppState.ui.value.phase != Phase.RUNNING) {
+            AppState.update { it.copy(status = msg) }
+            notifyNow()
+        }
+    }
+
+    /** Turns tunnel URL reports into app state. [fixedUrl]: the URL is the same on every start (Funnel). */
+    private fun urlHandler(path: String, fixedUrl: Boolean): (String?) -> Unit {
+        var previousUrl: String? = null
+        return { base ->
+            if (base == null) {
+                if (AppState.ui.value.phase == Phase.RUNNING) {
+                    AppState.update { it.copy(phase = Phase.STARTING, url = null, status = "Tunnel dropped; reconnecting…") }
+                    notifyNow()
+                }
+            } else {
+                val changed = !fixedUrl && previousUrl != null && previousUrl != base
+                previousUrl = base
+                val status = when {
+                    changed -> "Reconnected with a NEW URL. Update the connector in Claude."
+                    fixedUrl -> "Running. This URL stays the same on every start; add it in Claude once. " +
+                        "The very first time, it can take a few minutes before the internet can reach it."
+                    else -> "Running. Add this URL in Claude as a custom connector."
+                }
+                AppState.update { it.copy(phase = Phase.RUNNING, url = base + path, status = status) }
+                notifyNow()
+            }
         }
     }
 
@@ -157,7 +178,7 @@ class McpService : Service() {
     }
 
     private fun fail(message: String) {
-        AppState.update { it.copy(phase = Phase.ERROR, status = message, url = null) }
+        AppState.update { it.copy(phase = Phase.ERROR, status = message, url = null, loginUrl = null) }
         cleanup()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -165,7 +186,7 @@ class McpService : Service() {
 
     private fun shutdown(message: String) {
         cleanup()
-        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, paused = false) }
+        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, loginUrl = null, paused = false) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
