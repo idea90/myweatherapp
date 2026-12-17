@@ -80,6 +80,8 @@ class QuickTunnel(
                     }
                 }
             }
+            val code = runInterruptible { p.waitFor() }
+            onLog("cloudflared exited with code $code")
         } finally {
             p.destroy()
             process = null

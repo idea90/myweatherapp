@@ -186,6 +186,10 @@ private fun HomeScreen() {
 
             TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide tunnel log" else "Show tunnel log") }
             if (showLog) {
+                OutlinedButton(onClick = {
+                    ctx.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Phone MCP tunnel log", state.tunnelLog.joinToString("\n")))
+                }) { Text("Copy log") }
                 Text(state.tunnelLog.joinToString("\n").ifEmpty { "(empty)" }, style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace)
             }

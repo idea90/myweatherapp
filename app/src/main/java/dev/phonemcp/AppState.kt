@@ -36,7 +36,7 @@ object AppState : ToolSettings {
     override var screenshotQuality: Int = 60
 
     fun addActivity(r: ToolCallRecord) = update { it.copy(activity = (listOf(r) + it.activity).take(50)) }
-    fun addTunnelLog(line: String) = update { it.copy(tunnelLog = (it.tunnelLog + line).takeLast(80)) }
+    fun addTunnelLog(line: String) = update { it.copy(tunnelLog = (it.tunnelLog + line).takeLast(200)) }
 }
 
 /** Small wrapper over SharedPreferences (app-private storage). */
