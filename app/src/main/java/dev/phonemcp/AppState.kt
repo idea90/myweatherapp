@@ -41,6 +41,7 @@ object AppState : ToolSettings {
     override val autoPaused get() = _ui.value.autoPaused
     override var screenshotScale: Float = 0.5f
     override var screenshotQuality: Int = 60
+    @Volatile override var notificationsAllowed: Boolean = true
 
     fun addActivity(r: ToolCallRecord) = update { it.copy(activity = (listOf(r) + it.activity).take(50)) }
     fun addTunnelLog(line: String) = update { it.copy(tunnelLog = (it.tunnelLog + line).takeLast(200)) }
@@ -70,4 +71,8 @@ class Prefs(context: Context) {
     var screenshotScale: Float
         get() = p.getFloat("shot_scale", 0.5f)
         set(v) = p.edit().putFloat("shot_scale", v).apply()
+
+    var notificationsAllowed: Boolean
+        get() = p.getBoolean("notifications", true)
+        set(v) = p.edit().putBoolean("notifications", v).apply()
 }

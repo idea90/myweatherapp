@@ -25,7 +25,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import dev.phonemcp.a11y.A11y
+import dev.phonemcp.display.BackgroundDisplay
+import dev.phonemcp.notify.Notifications
+import dev.phonemcp.policy.AppPolicy
+import dev.phonemcp.policy.Approvals
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.ServerSocket
@@ -87,9 +94,11 @@ class McpService : Service() {
             }
             AppState.update { it.copy(root = true) }
             AppState.screenshotScale = prefs.screenshotScale
+            AppState.notificationsAllowed = prefs.notificationsAllowed
+            enableExtras(prefs)
 
             val device = PhoneDevice(this@McpService)
-            val tools = PhoneTools(device, AppGuard.default(packageName), AppState)
+            val tools = PhoneTools(this@McpService, device, AppGuard.default(packageName), AppPolicy(this@McpService), AppState)
             val handler = McpHandler(
                 tools = tools.all, serverName = "phone-mcp", serverVersion = BuildConfig.VERSION_NAME,
                 instructions = SERVER_INSTRUCTIONS,
@@ -133,6 +142,31 @@ class McpService : Service() {
                 }
             }
             idleWatch(prefs.idleMinutes)
+        }
+    }
+
+    /**
+     * Switches on, through root, what the extra tools need. Each is optional: if one fails, the
+     * tools that need it say so and the rest keep working.
+     */
+    private suspend fun enableExtras(prefs: Prefs) {
+        // Lets the approval prompt open over other apps (Android blocks background activity starts otherwise).
+        RootShell.exec("appops set $packageName SYSTEM_ALERT_WINDOW allow")
+        RootShell.exec("pm grant $packageName android.permission.POST_NOTIFICATIONS")
+        if (!A11y.enable()) AppState.addTunnelLog("Phone MCP: accessibility service didn't start; using uiautomator for the UI tree.")
+        if (prefs.notificationsAllowed && !Notifications.ensureAccess(this))
+            AppState.addTunnelLog("Phone MCP: notification access didn't connect.")
+    }
+
+    /** Undoes [enableExtras] and the background screen. Runs after the service scope is cancelled. */
+    private fun disableExtras() {
+        Approvals.clearSession()
+        CoroutineScope(Dispatchers.IO).launch {
+            withContext(NonCancellable) {
+                runCatching { BackgroundDisplay.stop() }
+                runCatching { A11y.disable() }
+                runCatching { Notifications.revokeAccess() }
+            }
         }
     }
 
@@ -200,8 +234,10 @@ class McpService : Service() {
     }
 
     private fun cleanup() {
+        val wasRunning = server != null
         tunnel?.stop(); tunnel = null
         server?.stop(); server = null
+        if (wasRunning) disableExtras()
         scope.cancel()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null

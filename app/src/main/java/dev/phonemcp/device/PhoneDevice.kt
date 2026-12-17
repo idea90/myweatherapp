@@ -13,6 +13,7 @@ import android.os.PowerManager
 import android.util.Base64
 import android.view.Display
 import android.view.Surface
+import dev.phonemcp.a11y.A11y
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -28,13 +29,17 @@ class UiNode(val id: Int, val label: String, val cls: String, val clickable: Boo
     val cy get() = (top + bottom) / 2
 }
 
-/** Everything that touches the phone. Main display only for now. */
+/**
+ * Everything that touches the phone. Display 0 is the main screen; other ids are the background
+ * screen (see BackgroundDisplay). Coordinates and UI-tree ids are remembered per display.
+ */
 class PhoneDevice(private val context: Context) {
 
-    /** Scale of the most recent screenshot; tool coordinates are in that image's pixels. */
-    @Volatile var coordScale: Float = 0.5f
-        private set
-    @Volatile private var lastTree: List<UiNode> = emptyList()
+    /** Scale of the most recent screenshot per display; tool coordinates are in that image's pixels. */
+    private val scales = java.util.concurrent.ConcurrentHashMap<Int, Float>()
+    private val trees = java.util.concurrent.ConcurrentHashMap<Int, List<UiNode>>()
+
+    fun coordScale(display: Int = 0): Float = scales[display] ?: 0.5f
 
     private val shotFile = File(context.cacheDir, "shot.png")
     private val dumpFile = File(context.cacheDir, "ui.xml")
@@ -42,8 +47,8 @@ class PhoneDevice(private val context: Context) {
 
     // ---------- Screen ----------
 
-    suspend fun screenshot(scale: Float, quality: Int, rememberScale: Boolean = true): Screenshot = withContext(Dispatchers.IO) {
-        val bmp = capture()
+    suspend fun screenshot(scale: Float, quality: Int, display: Int = 0): Screenshot = withContext(Dispatchers.IO) {
+        val bmp = capture(display)
         val s = scale.coerceIn(0.1f, 1f)
         val w = (bmp.width * s).roundToInt().coerceAtLeast(1)
         val h = (bmp.height * s).roundToInt().coerceAtLeast(1)
@@ -51,7 +56,7 @@ class PhoneDevice(private val context: Context) {
         val black = isMostlyBlack(scaled)
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 95), out)
-        if (rememberScale) coordScale = s
+        scales[display] = s
         val result = Screenshot(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), w, h, bmp.width, bmp.height, black)
         if (scaled !== bmp) scaled.recycle()
         bmp.recycle()
@@ -59,8 +64,8 @@ class PhoneDevice(private val context: Context) {
     }
 
     /** Small grayscale thumbnail for change detection. */
-    suspend fun thumbnail(): IntArray = withContext(Dispatchers.IO) {
-        val bmp = capture()
+    suspend fun thumbnail(display: Int = 0): IntArray = withContext(Dispatchers.IO) {
+        val bmp = capture(display)
         val small = Bitmap.createScaledBitmap(bmp, 48, (48f * bmp.height / bmp.width).roundToInt().coerceAtLeast(1), true)
         val px = IntArray(small.width * small.height)
         small.getPixels(px, 0, small.width, 0, 0, small.width, small.height)
@@ -68,7 +73,12 @@ class PhoneDevice(private val context: Context) {
         IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 0xff) * 3 + (c shr 8 and 0xff) * 6 + (c and 0xff)) / 10 }
     }
 
-    private suspend fun capture(): Bitmap {
+    private suspend fun capture(display: Int): Bitmap {
+        // screencap only sees physical displays; the background screen is captured by the accessibility service.
+        if (display != 0) {
+            if (!A11y.connected) throw IllegalStateException("The background screen needs Phone MCP's accessibility service, which isn't running.")
+            return A11y.screenshot(display)
+        }
         val path = shotFile.absolutePath
         val r = RootShell.exec("screencap -p ${RootShell.quote(path)} && chown $uid:$uid ${RootShell.quote(path)} && chmod 600 ${RootShell.quote(path)}")
         if (!r.ok) throw IllegalStateException("screencap failed: ${r.output.take(300)}")
@@ -88,7 +98,22 @@ class PhoneDevice(private val context: Context) {
 
     // ---------- UI tree ----------
 
-    suspend fun uiTree(): List<UiNode> = withContext(Dispatchers.IO) {
+    /** UI elements, from the accessibility service when it runs (fast, any display), else uiautomator (main display). */
+    suspend fun uiTree(display: Int = 0): List<UiNode> = withContext(Dispatchers.IO) {
+        val nodes = if (A11y.connected) {
+            runCatching { A11y.uiTree(display) }.getOrElse { e ->
+                if (display != 0) throw e
+                dumpTree()
+            }
+        } else {
+            if (display != 0) throw IllegalStateException("The background screen needs Phone MCP's accessibility service, which isn't running.")
+            dumpTree()
+        }
+        trees[display] = nodes
+        nodes
+    }
+
+    private suspend fun dumpTree(): List<UiNode> {
         val path = RootShell.quote(dumpFile.absolutePath)
         var r = ShellResult(1, "")
         // uiautomator refuses while the screen is animating ("could not get idle state"); retry a little.
@@ -98,10 +123,11 @@ class PhoneDevice(private val context: Context) {
             kotlinx.coroutines.delay(600)
         }
         if (!r.ok) throw IllegalStateException("uiautomator dump failed (screen may be animating): ${r.output.take(200)}")
-        val nodes = parseDump(dumpFile.readText())
-        lastTree = nodes
-        nodes
+        return parseDump(dumpFile.readText())
     }
+
+    /** Remembers a tree fetched elsewhere (wait_for_text), so tap_element ids match what Claude saw. */
+    fun rememberTree(display: Int, nodes: List<UiNode>) { trees[display] = nodes }
 
     private fun parseDump(xml: String): List<UiNode> {
         val parser = android.util.Xml.newPullParser()
@@ -135,25 +161,27 @@ class PhoneDevice(private val context: Context) {
         return nodes
     }
 
-    fun nodeById(id: Int): UiNode? = lastTree.firstOrNull { it.id == id }
+    fun nodeById(id: Int, display: Int = 0): UiNode? = trees[display]?.firstOrNull { it.id == id }
 
     // ---------- Input ----------
 
-    fun toScreen(v: Number): Int = (v.toFloat() / coordScale).roundToInt()
-    fun toImage(v: Int): Int = (v * coordScale).roundToInt()
+    fun toScreen(v: Number, display: Int = 0): Int = (v.toFloat() / coordScale(display)).roundToInt()
+    fun toImage(v: Int, display: Int = 0): Int = (v * coordScale(display)).roundToInt()
 
-    suspend fun tapScreen(x: Int, y: Int) = check(RootShell.exec("input tap $x $y"))
-    suspend fun longPressScreen(x: Int, y: Int, ms: Int) = check(RootShell.exec("input swipe $x $y $x $y $ms"))
-    suspend fun swipeScreen(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) =
-        check(RootShell.exec("input swipe $x1 $y1 $x2 $y2 $ms", timeoutMs = 15_000L + ms))
-    suspend fun keyEvent(code: Int) = check(RootShell.exec("input keyevent $code"))
+    private fun input(display: Int) = if (display == 0) "input" else "input -d $display"
+
+    suspend fun tapScreen(x: Int, y: Int, display: Int = 0) = check(RootShell.exec("${input(display)} tap $x $y"))
+    suspend fun longPressScreen(x: Int, y: Int, ms: Int, display: Int = 0) = check(RootShell.exec("${input(display)} swipe $x $y $x $y $ms"))
+    suspend fun swipeScreen(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int, display: Int = 0) =
+        check(RootShell.exec("${input(display)} swipe $x1 $y1 $x2 $y2 $ms", timeoutMs = 15_000L + ms))
+    suspend fun keyEvent(code: Int, display: Int = 0) = check(RootShell.exec("${input(display)} keyevent $code"))
 
     /** Returns how the text was entered. */
-    suspend fun typeText(text: String): String {
+    suspend fun typeText(text: String, display: Int = 0): String {
         val plainAscii = text.all { it.code in 0x20..0x7e }
         return if (plainAscii) {
             // `input text` reads %s as a space.
-            check(RootShell.exec("input text ${RootShell.quote(text.replace(" ", "%s"))}"))
+            check(RootShell.exec("${input(display)} text ${RootShell.quote(text.replace(" ", "%s"))}"))
             "typed"
         } else {
             // `input text` cannot send non-ASCII (Lao, emoji, accents). Paste through the clipboard instead.
@@ -162,7 +190,7 @@ class PhoneDevice(private val context: Context) {
                 cm.setPrimaryClip(ClipData.newPlainText("Phone MCP", text))
             }
             kotlinx.coroutines.delay(150)
-            check(RootShell.exec("input keyevent 279")) // KEYCODE_PASTE
+            check(RootShell.exec("${input(display)} keyevent 279")) // KEYCODE_PASTE
             "pasted via clipboard (non-ASCII text)"
         }
     }
@@ -184,17 +212,27 @@ class PhoneDevice(private val context: Context) {
             .sortedBy { it.label.lowercase() }
     }
 
-    suspend fun openApp(pkg: String) {
+    suspend fun openApp(pkg: String, display: Int = 0) {
         val component = context.packageManager.getLaunchIntentForPackage(pkg)?.component
             ?: throw IllegalArgumentException("no launchable app with package '$pkg' (use list_apps)")
-        check(RootShell.exec("am start -n ${RootShell.quote(component.flattenToString())}"))
+        val where = if (display == 0) "" else "--display $display "
+        check(RootShell.exec("am start $where-n ${RootShell.quote(component.flattenToString())}"))
     }
+
+    fun appLabel(pkg: String): String = runCatching {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
 
     suspend fun closeApp(pkg: String) = check(RootShell.exec("am force-stop ${RootShell.quote(pkg)}"))
 
     // ---------- State ----------
 
-    suspend fun foregroundPackage(): String? {
+    suspend fun foregroundPackage(display: Int = 0): String? {
+        // dumpsys reports the top app across all displays, so it can't be trusted once the background
+        // screen is on; the accessibility service knows the top window of each display.
+        if (A11y.connected) runCatching { A11y.foregroundPackage(display) }.getOrNull()?.let { return it }
+        if (display != 0) return null
         val r = RootShell.exec("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'")
         return Regex("""([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+""").find(r.output)?.groupValues?.get(1)
     }
@@ -215,7 +253,7 @@ class PhoneDevice(private val context: Context) {
             appendLine("locked: ${isLocked()}")
             appendLine("orientation: $rotation")
             appendLine("battery: ${bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%${if (bm.isCharging) " (charging)" else ""}")
-            append("coordinate_scale: $coordScale (tool coordinates are pixels in the latest screenshot)")
+            append("coordinate_scale: ${coordScale(0)} (tool coordinates are pixels in the latest screenshot)")
         }
     }
 

@@ -10,6 +10,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Switch
+import dev.phonemcp.device.PhoneDevice
+import dev.phonemcp.mcp.AppGuard
+import dev.phonemcp.notify.Notifications
+import dev.phonemcp.policy.AppPolicy
+import dev.phonemcp.policy.AppPolicyScreen
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -77,14 +84,33 @@ class MainActivity : ComponentActivity() {
             val dark = isSystemInDarkTheme()
             val ctx = LocalContext.current
             MaterialTheme(colorScheme = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)) {
-                HomeScreen()
+                var showPolicy by remember { mutableStateOf(false) }
+                if (showPolicy) {
+                    BackHandler { showPolicy = false }
+                    AppAccessScreen(onBack = { showPolicy = false })
+                } else {
+                    HomeScreen(onOpenAppAccess = { showPolicy = true })
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HomeScreen() {
+private fun AppAccessScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val policy = remember { AppPolicy(ctx) }
+    val guard = remember { AppGuard.default(ctx.packageName) }
+    val apps = remember { PhoneDevice(ctx).launchableApps().map { it.label to it.pkg } }
+    Scaffold { pad ->
+        androidx.compose.foundation.layout.Box(Modifier.padding(pad)) {
+            AppPolicyScreen(policy, apps, alwaysBlocked = { guard.reasonBlocked(it) != null }, onBack = onBack)
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(onOpenAppAccess: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val state by AppState.ui.collectAsState()
@@ -210,6 +236,29 @@ private fun HomeScreen() {
                         onValueChangeFinished = { prefs.screenshotScale = scale; AppState.screenshotScale = scale })
 
                     TextButton(enabled = !running, onClick = { prefs.regenerateSecret() }) { Text("Regenerate secret (old URLs stop working)") }
+                }
+            }
+
+            // What Claude may do
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("What Claude may do", style = MaterialTheme.typography.titleMedium)
+                    Text("Choose per app: allow, ask you first, or block. You can also make the phone ask before Claude types, closes apps or opens notifications.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = onOpenAppAccess) { Text("App access and approvals") }
+                    var notif by remember { mutableStateOf(prefs.notificationsAllowed) }
+                    val scope = rememberCoroutineScope()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Let Claude read notifications", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = notif, onCheckedChange = { on ->
+                            notif = on
+                            prefs.notificationsAllowed = on
+                            AppState.notificationsAllowed = on
+                            if (running) scope.launch {
+                                if (on) Notifications.ensureAccess(ctx) else Notifications.revokeAccess()
+                            }
+                        })
+                    }
                 }
             }
 

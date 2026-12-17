@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Granted through root (appops) on Start: lets the approval prompt open while another app is in front. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- App names for notifications and the App access list (sideloaded app, no store policy applies). -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        xmlns:tools="http://schemas.android.com/tools" tools:ignore="QueryAllPackagesPermission" />
 
     <!-- list_apps / open_app: see launchable apps. -->
     <queries>
@@ -40,6 +45,40 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local MCP server that lets the user's AI assistant see and control this phone" />
+        </service>
+
+        <!-- Approval prompt. Claude's input is refused while it shows (see PhoneTools.gate). -->
+        <activity
+            android:name=".policy.ApprovalActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <!-- Fast, read-only screen reading. Switched on through root only while the server runs. -->
+        <service
+            android:name=".a11y.PhoneA11yService"
+            android:exported="true"
+            android:label="Phone MCP"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_a11y_config" />
+        </service>
+
+        <!-- Notification access. Granted through root only while the server runs. -->
+        <service
+            android:name=".notify.NotifyListener"
+            android:exported="true"
+            android:label="Phone MCP notifications"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
     </application>
 </manifest>
