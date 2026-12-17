@@ -246,6 +246,19 @@ private fun HomeScreen(onOpenAppAccess: () -> Unit) {
                     Text("Choose per app: allow, ask you first, or block. You can also make the phone ask before Claude types, closes apps or opens notifications.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = onOpenAppAccess) { Text("App access and approvals") }
+                    var bubble by remember { mutableStateOf(prefs.bubbleEnabled) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Chat bubble over other apps", style = MaterialTheme.typography.bodyMedium)
+                            Text("Talk to Claude while it works, and Pause or Stop it from anywhere.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = bubble, onCheckedChange = { on ->
+                            bubble = on
+                            prefs.bubbleEnabled = on
+                            if (running) McpService.send(ctx, McpService.ACTION_SHOW_BUBBLE)
+                        })
+                    }
                     var notif by remember { mutableStateOf(prefs.notificationsAllowed) }
                     val scope = rememberCoroutineScope()
                     Row(verticalAlignment = Alignment.CenterVertically) {

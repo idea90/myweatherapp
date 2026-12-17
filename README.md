@@ -3,9 +3,9 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You tap **Start MCP**, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.3.0. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
-connectors. 0.3.0 adds notifications, per-app access with on-phone approvals, a background screen and fast screen
-reading; those are new and not yet tested on the phone (see [Tested on the phone](#tested-on-the-phone)).
+Version 0.4.0. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
+chat bubble) are not yet tested on the phone (see [Tested on the phone](#tested-on-the-phone)).
 
 ## What works
 
@@ -15,17 +15,18 @@ reading; those are new and not yet tested on the phone (see [Tested on the phone
 | Connection | Built-in Cloudflare **quick tunnel** (random `https://….trycloudflare.com` URL, no account). **Tailscale Funnel** (fixed `https://<name>.<tailnet>.ts.net` URL, free Tailscale account). **Local only** mode for testing with `adb forward`. |
 | Auth | 256-bit random secret in the URL path (`/mcp/<secret>`). Every other path returns an empty 404. Regenerate button. The secret is never logged. |
 | Backend | Root only (Magisk / KernelSU / APatch), through one long-lived `su` shell. |
-| Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change`, `wait_for_text`, `background_screen`, `list_notifications`, `open_notification`, `dismiss_notification`. Screen tools take `display: "main" \| "background"`. |
+| Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change`, `wait_for_text`, `background_screen`, `list_notifications`, `open_notification`, `dismiss_notification`, `say`, `wait_for_user`. Screen tools take `display: "main" \| "background"`. |
 | Fast screen reading | A read-only accessibility service, switched on through root while the server runs and off on Stop. The UI tree takes milliseconds instead of 1–3 s, works during animations, and can wait for text. Falls back to `uiautomator` if it can't start. It never taps or types. |
 | Background screen | `background_screen` starts a second 720×1600 screen through Android's "simulate secondary display" feature (root). Claude works there while you use the phone; you see it as a floating window you can drag and pinch. The settings it changes are restored on stop. |
 | Notifications | List, open and dismiss, through a notification listener granted through root while the server runs (switch in the app). Notifications from blocked apps are left out; Ask apps show without content. Android 15+ already hides one-time codes from listeners like this one. |
+| Chat bubble | A floating chat box over every app while the server runs (switch in the app). Drag it anywhere; tap to open. Claude writes with `say`; what you type reaches Claude through `wait_for_user`, or attached to its next tool call, so you can redirect it mid-task. Pause/Resume and Stop buttons. Claude can't use the bubble: taps on its area are refused, typing and keys are refused while it's open, and it's left out of the UI tree. |
 | App access and approvals | Per app: Allow, Ask or Block, plus a default for apps not in the list. **Ask** shows a prompt on the phone the first time Claude uses the app after each Start (Deny / Allow once / Allow for this session). Optional prompts before typing, closing apps and opening notifications. While a prompt is on screen, Claude's taps, swipes and keys on the main screen are refused, and the prompt is part of this app, which is always blocked, so Claude can't answer its own request. Prompts aren't shown over the lock screen. |
 | Safety | Fixed block list (this app, root managers, password managers, authenticators, Settings) checked on the server before every screen tool. Refuses to act while the phone is locked. Refuses to type into password fields, and hides their content in the UI tree. Pause/Stop in the notification. Auto-pause after 15 min idle (configurable): the tunnel and URL stay up, tool calls are refused until you tap Resume. |
 | UI | Material 3 with dynamic colour: Start/Stop, status, URL with Copy and QR, Pause, settings, App access screen, notification switch, activity log, tunnel log. |
 
 ## Not built yet
 
-- Floating chat bubble, `wait_for_user` / `say`, takeover detection
+- Takeover detection (pause when you touch the screen Claude is using)
 - Replying to notifications, pressing their action buttons
 - Shizuku backend (root only for now)
 - Cloudflare named tunnel with your own domain
@@ -90,7 +91,8 @@ Through Claude's connector on a Pixel 9 (December 2026):
 | Open Clock, read it as text, tap the Stopwatch tab, verify with a screenshot | ✅ | ⚠️ about 1 call in 3 failed with Bad Gateway |
 
 Still to test: Lao text input, long waits (`wait_for_screen_change` in a game), the block list, auto-pause and Resume,
-and everything new in 0.3.0: notifications, app access and approval prompts, the background screen, fast screen reading.
+and everything new since 0.3.0: notifications, app access and approval prompts, the background screen, fast screen
+reading, the chat bubble.
 
 ## Testing without Claude (local only mode)
 
@@ -158,6 +160,7 @@ app/src/main/java/dev/phonemcp/
   display/              background screen (simulated secondary display through root)
   notify/               notification listener: list, open, dismiss
   policy/               per-app Allow/Ask/Block, approval queue, approval prompt, App access screen
+  bubble/               floating chat bubble (overlay window with Compose), say / wait_for_user message queue
   tunnel/QuickTunnel.kt runs cloudflared, parses the URL, restarts with backoff (10 min on a Cloudflare 429)
   tunnel/FunnelTunnel.kt runs the Tailscale Funnel helper as root, shows the login link and the fixed URL
   McpService.kt         foreground service: server + tunnel + idle timer + notification

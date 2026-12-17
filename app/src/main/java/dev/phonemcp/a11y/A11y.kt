@@ -70,6 +70,11 @@ object A11y {
         val nodes = ArrayList<UiNode>()
         for (w in windows) {
             val root = w.root ?: continue
+            // Phone MCP's own overlay (the chat bubble) is the user's, not something for Claude to read or tap.
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION && root.packageName == "dev.phonemcp") {
+                @Suppress("DEPRECATION") root.recycle()
+                continue
+            }
             try {
                 walk(root, nodes)
             } finally {
