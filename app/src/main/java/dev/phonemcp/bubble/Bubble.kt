@@ -7,6 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.ui.platform.ComposeView
@@ -39,6 +41,8 @@ object Bubble {
         val unread: Boolean = false,
         /** Claude is inside wait_for_user right now. */
         val claudeWaiting: Boolean = false,
+        /** How many of the user's messages Claude hasn't received yet. */
+        val notReadByClaude: Int = 0,
         /** Last message from Claude, shown next to the collapsed bubble for a few seconds. */
         val peek: String? = null,
     )
@@ -91,6 +95,7 @@ object Bubble {
     fun takeInbox(): String? = synchronized(inbox) {
         val taken = inbox.value
         inbox.value = emptyList()
+        if (taken.isNotEmpty()) update { it.copy(notReadByClaude = 0) }
         taken.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
@@ -100,7 +105,10 @@ object Bubble {
         val t = text.trim().take(2000)
         if (t.isEmpty()) return
         update { s -> s.copy(messages = (s.messages + Msg(true, t)).takeLast(60)) }
-        synchronized(inbox) { inbox.value = inbox.value + t }
+        synchronized(inbox) {
+            inbox.value = inbox.value + t
+            update { it.copy(notReadByClaude = inbox.value.size) }
+        }
     }
 
     internal fun setExpanded(expanded: Boolean) {
@@ -113,14 +121,42 @@ object Bubble {
         runCatching { wm(v.context).updateViewLayout(v, p) }
     }
 
-    internal fun moveBy(dx: Float, dy: Float) {
-        val v = view ?: return
-        val p = params ?: return
-        p.x = (p.x + dx).toInt().coerceAtLeast(0)
-        p.y = (p.y + dy).toInt().coerceAtLeast(0)
-        runCatching { wm(v.context).updateViewLayout(v, p) }
-        prefs(v.context).edit().putInt("x", p.x).putInt("y", p.y).apply()
+    // Dragging uses screen coordinates (rawX/rawY). Coordinates relative to the bubble don't work,
+    // because the window moves under the finger while it's dragged.
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var downX = 0
+    private var downY = 0
+    private var dragging = false
+
+    /** Touch handler for drag areas. A touch that doesn't move past the slop counts as a tap. */
+    internal fun onDragTouch(ev: MotionEvent, onTap: (() -> Unit)?): Boolean {
+        val v = view ?: return false
+        val p = params ?: return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downRawX = ev.rawX; downRawY = ev.rawY; downX = p.x; downY = p.y; dragging = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - downRawX; val dy = ev.rawY - downRawY
+                if (!dragging && dx * dx + dy * dy > slop(v) * slop(v)) dragging = true
+                if (dragging) {
+                    p.x = (downX + dx).toInt().coerceAtLeast(0)
+                    p.y = (downY + dy).toInt().coerceAtLeast(0)
+                    runCatching { wm(v.context).updateViewLayout(v, p) }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (dragging) prefs(v.context).edit().putInt("x", p.x).putInt("y", p.y).apply()
+                else onTap?.invoke()
+                dragging = false
+            }
+            MotionEvent.ACTION_CANCEL -> dragging = false
+        }
+        return true
     }
+
+    private fun slop(v: View) = ViewConfiguration.get(v.context).scaledTouchSlop.toFloat()
 
     internal val actionsOrNull get() = actions
 
@@ -178,6 +214,7 @@ object Bubble {
     /** Forgets the conversation (on Stop). */
     fun reset() {
         synchronized(inbox) { inbox.value = emptyList() }
+        dragging = false
         _state.value = State()
     }
 

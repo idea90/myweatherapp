@@ -2,7 +2,6 @@ package dev.phonemcp.bubble
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,9 +61,9 @@ internal fun BubbleUi() {
     }
 }
 
-private val dragToMove = Modifier.pointerInput(Unit) {
-    detectDragGestures { change, drag -> change.consume(); Bubble.moveBy(drag.x, drag.y) }
-}
+/** Drag to move the bubble; a plain tap runs [onTap]. */
+@OptIn(ExperimentalComposeUiApi::class)
+private fun Modifier.dragHandle(onTap: (() -> Unit)? = null) = pointerInteropFilter { Bubble.onDragTouch(it, onTap) }
 
 @Composable
 private fun Collapsed(s: Bubble.State, paused: Boolean) {
@@ -71,8 +71,7 @@ private fun Collapsed(s: Bubble.State, paused: Boolean) {
         Box(
             Modifier.size(56.dp).shadow(6.dp, CircleShape).clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primaryContainer)
-                .then(dragToMove)
-                .clickable { Bubble.setExpanded(true) },
+                .dragHandle(onTap = { Bubble.setExpanded(true) }),
             contentAlignment = Alignment.Center,
         ) {
             Text("💬", fontSize = 24.sp)
@@ -108,10 +107,10 @@ private fun Panel(s: Bubble.State, paused: Boolean) {
         shape = RoundedCornerShape(20.dp),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Header: drag here to move the panel.
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().then(dragToMove)) {
+            // Header: drag the title to move the panel.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(if (paused) "Paused" else "Claude can control the phone",
-                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f).dragHandle())
                 TextButton(onClick = { Bubble.actionsOrNull?.togglePause() }) { Text(if (paused) "Resume" else "Pause") }
                 TextButton(onClick = { Bubble.actionsOrNull?.stop() }) { Text("Stop", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { Bubble.setExpanded(false) }) { Text("—") }
@@ -120,13 +119,19 @@ private fun Panel(s: Bubble.State, paused: Boolean) {
                 Text("Claude is waiting for your reply", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }
             if (s.messages.isEmpty()) {
-                Text("Messages you send here reach Claude the next time it checks the phone.",
+                Text("This isn't a separate chat: Claude reads what you send here only while it's working on something " +
+                    "you asked in a Claude conversation (it arrives with Claude's next step on the phone). Use it to answer " +
+                    "Claude's questions or change its plan mid-task.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 LazyColumn(state = list, modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(s.messages) { m -> MessageRow(m) }
                 }
+            }
+            if (s.notReadByClaude > 0 && !s.claudeWaiting) {
+                Text("Not read by Claude yet. It sees this the next time it uses your phone during a task.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
