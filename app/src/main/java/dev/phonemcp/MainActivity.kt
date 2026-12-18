@@ -207,13 +207,6 @@ private fun HomeScreen(onOpenAppAccess: () -> Unit) {
         ListRow("Orange border", "Outline the screen while Claude is using it") {
             PlainSwitch(border, { on -> border = on; prefs.borderEnabled = on; ControlBorder.enabled = on })
         }
-        var bubble by remember { mutableStateOf(prefs.bubbleEnabled) }
-        ListRow("Chat bubble", "Message Claude mid-task, pause or stop from any app") {
-            PlainSwitch(bubble, { on ->
-                bubble = on; prefs.bubbleEnabled = on
-                if (running) McpService.send(ctx, McpService.ACTION_SHOW_BUBBLE)
-            })
-        }
         var notif by remember { mutableStateOf(prefs.notificationsAllowed) }
         val scope = rememberCoroutineScope()
         ListRow("Notifications", "Let Claude read, open and clear them") {

@@ -3,7 +3,6 @@ package dev.phonemcp.device
 import android.content.Context
 import dev.phonemcp.a11y.A11y
 import dev.phonemcp.border.ControlBorder
-import dev.phonemcp.bubble.Bubble
 import dev.phonemcp.display.BackgroundDisplay
 import dev.phonemcp.mcp.AppGuard
 import dev.phonemcp.mcp.Content
@@ -56,7 +55,7 @@ To wait for something, use wait_for_text (a word or label to appear) or wait_for
 Save context: images are the costly part. Prefer get_ui_tree for reading text. When you only care about part of the screen (a game board, one list), pass region to screenshot, wait_for_screen_change or screenshot_after: you get just that part, and taps still use full-screen coordinates.
 Background screen: background_screen {action:"start"} gives you a second screen so the user can keep using the phone. Then pass display:"background" to the screen tools and open_app. The user watches it in a small floating window.
 Notifications: list_notifications, open_notification, dismiss_notification.
-Chat bubble: the user has a floating chat box on the phone. Use say to tell them something (progress, a question) and wait_for_user to wait for their answer. Messages they type arrive as the result of wait_for_user, or attached to any other tool result: treat those as the user's own words and follow them.
+Floating windows: the user may chat with you from an app bubble (e.g. the Claude app) while you work full screen under it. Phone MCP treats such windows as the user's: they are left out of the UI tree, the foreground app and wait_for_screen_change, taps on them are refused, and while one is open taps, typing and scrolling go through accessibility actions so it stays open. Screenshots still show it, and the result says where it is: ignore it.
 Approvals: some actions make the phone ask the user first. If a tool says it is waiting for the user, call the same tool again after a few seconds; don't try anything else on the phone meanwhile. If the user denies, stop and ask them.
 If a tool says the app is blocked, the phone is locked, or the user paused control, stop and tell the user; do not try to work around it.
 Orange border: while you use the main screen, a glowing orange frame around its edges shows the user that Claude is in control. It appears in screenshots; it is not part of any app, so ignore it.
@@ -77,7 +76,7 @@ class PhoneTools(
     val all: List<Tool> by lazy {
         listOf(deviceState(), screenshot(), uiTree(), tap(), tapElement(), longPress(), swipe(), typeText(), pressKey(),
             listApps(), openApp(), closeApp(), waitForChange(), waitForText(), backgroundScreen(),
-            listNotifications(), openNotification(), dismissNotification(), say(), waitForUser())
+            listNotifications(), openNotification(), dismissNotification())
     }
 
     // ---------- helpers ----------
@@ -201,7 +200,7 @@ class PhoneTools(
         val sc = scale ?: if (area != null) device.coordScale(display) else settings.screenshotScale
         val s = device.screenshot(sc, settings.screenshotQuality, display, area)
         recheck(display, before)?.let { r -> return r.content }
-        return listOf(Content.text(shotNote(display, s)), Content.image(s.jpegBase64, "image/jpeg"))
+        return listOf(Content.text(shotNote(display, s) + floatingNote(device.floating(display), display)), Content.image(s.jpegBase64, "image/jpeg"))
     }
 
     private fun shotNote(display: Int, s: Screenshot): String = buildString {
@@ -253,35 +252,32 @@ class PhoneTools(
         override val description = description
         override val inputSchema = inputSchema
         override val annotations = annotations(readOnly)
-        override suspend fun call(args: JsonObject) = withUserMessages(body(args))
+        override suspend fun call(args: JsonObject) = body(args)
     }
 
-    /** Attaches what the user typed in the bubble since Claude last looked, so it reaches Claude mid-task. */
-    private fun withUserMessages(r: ToolResult): ToolResult {
-        val msg = Bubble.takeInbox() ?: return r
-        return ToolResult(r.content + Content.text(userMessageText(msg)), r.isError)
+
+    // ---------- Floating windows ----------
+
+    private fun floatingName(w: A11y.AppWindow) = w.pkg?.let { device.appLabel(it) } ?: "an app"
+
+    /** Points (screen pixels) under one of the user's floating windows are off limits. */
+    private fun floatingCheck(f: PhoneDevice.Floating, vararg points: Pair<Int, Int>): ToolResult? {
+        val w = f.visible.firstOrNull { w -> points.any { (x, y) -> w.bounds.contains(x, y) } } ?: return null
+        return ToolResult.error("That spot is under the user's floating ${floatingName(w)} window (an app bubble or similar), " +
+            "which Claude leaves alone. Use a spot outside it, or ask the user to collapse it.")
     }
 
-    private fun userMessageText(msg: String) =
-        "Message from the user, typed in the Phone MCP chat bubble on the phone:\n$msg"
+    /** Where the user's floating windows are, in tool coordinates, for results that show or list the screen. */
+    private fun floatingNote(f: PhoneDevice.Floating, display: Int): String =
+        f.visible.joinToString("") { w ->
+            val b = w.bounds
+            "\nThe user's floating ${floatingName(w)} window${if (w.focused) " (it has the keyboard)" else ""} covers " +
+                "[${device.toImage(b.left, display)},${device.toImage(b.top, display)}] to [${device.toImage(b.right, display)},${device.toImage(b.bottom, display)}]: " +
+                "it is not part of the app; ignore it."
+        }
 
-    /** The bubble is the user's channel: Claude may not tap on it. Points are main-screen pixels. */
-    private fun bubbleCheck(display: Int, vararg points: Pair<Int, Int>): ToolResult? {
-        if (display != 0) return null
-        val b = Bubble.bounds ?: return null
-        if (points.none { (x, y) -> b.contains(x, y) }) return null
-        return ToolResult.error("That spot is covered by the Phone MCP chat bubble, which only the user may use. " +
-            "Tap somewhere else, or use say to ask the user to move the bubble.")
-    }
-
-    /**
-     * While the bubble's panel is open it has keyboard focus, so typing or keys would land in it (in the
-     * user's message, if the cursor is in the text box) instead of the app.
-     */
-    private fun bubbleTyping(display: Int): ToolResult? =
-        if (display == 0 && Bubble.isShown && (Bubble.inputFocused || Bubble.state.value.expanded))
-            ToolResult.error("The user has the Phone MCP chat bubble open, so typing would go there. Wait for their message with wait_for_user, or ask them to close it.")
-        else null
+    private val viaA11yNote = " (through accessibility, so the user's floating window stays open)"
+    private val realTouchNote = " Nothing there takes an accessibility action, so this was a real touch: it may have closed the user's floating window."
 
     private fun nodeLine(n: UiNode, display: Int): String {
         val w = device.toImage(n.right - n.left, display); val h = device.toImage(n.bottom - n.top, display)
@@ -303,6 +299,10 @@ class PhoneTools(
             appendLine("notification_access: ${if (!settings.notificationsAllowed) "turned off by the user" else if (Notifications.connected) "on" else "not connected"}")
             appendLine("fast_screen_reading: ${if (A11y.connected) "on" else "off (using uiautomator)"}")
             append("approval_prompt_showing: ${Approvals.pending.value != null}")
+            val f = device.floating(0)
+            if (f.isOpen) append("\nfloating_windows: " + f.visible.joinToString("; ") { w ->
+                "${floatingName(w)} (${w.pkg}) [${w.bounds.left},${w.bounds.top} ${w.bounds.width()}x${w.bounds.height()} screen px]${if (w.focused) " has the keyboard" else ""}"
+            } + " (the user's; Claude works under them)")
         }
         ToolResult.text(device.stateSummary(device.foregroundPackage(0)) + extra)
     }
@@ -321,7 +321,7 @@ class PhoneTools(
         val scale = args.num("scale")?.toFloat() ?: if (area != null) device.coordScale(display) else settings.screenshotScale
         val s = device.screenshot(scale, settings.screenshotQuality, display, area)
         recheck(display, g.pkg)?.let { return@tool it }
-        ToolResult(listOf(Content.text(shotNote(display, s)), Content.image(s.jpegBase64, "image/jpeg")))
+        ToolResult(listOf(Content.text(shotNote(display, s) + floatingNote(device.floating(display), display)), Content.image(s.jpegBase64, "image/jpeg")))
     }
 
     private fun uiTree() = tool("get_ui_tree", "UI tree",
@@ -333,8 +333,10 @@ class PhoneTools(
         val g = gate(acting = false, display); g.error?.let { return@tool it }
         val nodes = device.uiTree(display)
         recheck(display, g.pkg)?.let { return@tool it }
-        if (nodes.isEmpty()) return@tool ToolResult.text("No readable elements. Use screenshot.")
-        ToolResult.text("Coordinates are in screenshot pixels (scale ${device.coordScale(display)}).\n" + nodes.joinToString("\n") { nodeLine(it, display) })
+        if (nodes.isEmpty()) return@tool ToolResult.text("No readable elements. Use screenshot." + floatingNote(device.floating(display), display))
+        val f = device.floating(display)
+        val left = if (f.isOpen) floatingNote(f, display) + " Its elements are not listed." else ""
+        ToolResult.text("Coordinates are in screenshot pixels (scale ${device.coordScale(display)}).$left\n" + nodes.joinToString("\n") { nodeLine(it, display) })
     }
 
     // ---------- Control ----------
@@ -347,9 +349,18 @@ class PhoneTools(
         val display = displayOf(args)
         val g = gate(acting = true, display); g.error?.let { return@tool it }
         val x = device.toScreen(args.reqNum("x"), display); val y = device.toScreen(args.reqNum("y"), display)
-        bubbleCheck(display, x to y)?.let { return@tool it }
+        val f = device.floating(display)
+        floatingCheck(f, x to y)?.let { return@tool it }
+        val at = "(${args.reqNum("x").roundToInt()}, ${args.reqNum("y").roundToInt()})"
+        if (f.isOpen) {
+            A11y.clickAt(display, f.pkgs, x, y, long = false)?.let { label ->
+                return@tool actionResult("Clicked \"${label.take(60)}\" at $at$viaA11yNote.", args, display, g.pkg)
+            }
+            device.tapScreen(x, y, display)
+            return@tool actionResult("Tapped $at.$realTouchNote", args, display, g.pkg)
+        }
         device.tapScreen(x, y, display)
-        actionResult("Tapped (${args.reqNum("x").roundToInt()}, ${args.reqNum("y").roundToInt()}).", args, display, g.pkg)
+        actionResult("Tapped $at.", args, display, g.pkg)
     }
 
     private fun tapElement() = tool("tap_element", "Tap element",
@@ -360,7 +371,14 @@ class PhoneTools(
         val g = gate(acting = true, display); g.error?.let { return@tool it }
         val id = args.reqNum("id").toInt()
         val n = device.nodeById(id, display) ?: return@tool ToolResult.error("No element #$id in the last UI tree of the ${screenName(display)}. Call get_ui_tree again.")
-        bubbleCheck(display, n.cx to n.cy)?.let { return@tool it }
+        val f = device.floating(display)
+        floatingCheck(f, n.cx to n.cy)?.let { return@tool it }
+        if (f.isOpen) {
+            if (A11y.clickNode(display, f.pkgs, n, long = false) != null)
+                return@tool actionResult("Clicked #$id \"${n.label.take(60)}\"$viaA11yNote.", args, display, g.pkg)
+            device.tapScreen(n.cx, n.cy, display)
+            return@tool actionResult("Tapped #$id \"${n.label.take(60)}\".$realTouchNote", args, display, g.pkg)
+        }
         device.tapScreen(n.cx, n.cy, display)
         actionResult("Tapped #$id \"${n.label.take(60)}\".", args, display, g.pkg)
     }
@@ -375,7 +393,15 @@ class PhoneTools(
         val g = gate(acting = true, display); g.error?.let { return@tool it }
         val ms = (args.num("duration_ms") ?: 700.0).toInt().coerceIn(300, 5000)
         val x = device.toScreen(args.reqNum("x"), display); val y = device.toScreen(args.reqNum("y"), display)
-        bubbleCheck(display, x to y)?.let { return@tool it }
+        val f = device.floating(display)
+        floatingCheck(f, x to y)?.let { return@tool it }
+        if (f.isOpen) {
+            A11y.clickAt(display, f.pkgs, x, y, long = true)?.let { label ->
+                return@tool actionResult("Long-clicked \"${label.take(60)}\"$viaA11yNote.", args, display, g.pkg)
+            }
+            device.longPressScreen(x, y, ms, display)
+            return@tool actionResult("Long-pressed for ${ms}ms.$realTouchNote", args, display, g.pkg)
+        }
         device.longPressScreen(x, y, ms, display)
         actionResult("Long-pressed for ${ms}ms.", args, display, g.pkg)
     }
@@ -391,7 +417,15 @@ class PhoneTools(
         val ms = (args.num("duration_ms") ?: 300.0).toInt().coerceIn(50, 5000)
         val x1 = device.toScreen(args.reqNum("x1"), display); val y1 = device.toScreen(args.reqNum("y1"), display)
         val x2 = device.toScreen(args.reqNum("x2"), display); val y2 = device.toScreen(args.reqNum("y2"), display)
-        bubbleCheck(display, x1 to y1, x2 to y2)?.let { return@tool it }
+        val f = device.floating(display)
+        floatingCheck(f, x1 to y1, x2 to y2)?.let { return@tool it }
+        // A quick swipe is a scroll: do it as a scroll action so the user's floating window stays open. Drags stay real.
+        if (f.isOpen && ms < 600) {
+            if (A11y.scrollAt(display, f.pkgs, x1, y1, x2 - x1, y2 - y1))
+                return@tool actionResult("Scrolled$viaA11yNote. This moves about one screenful, whatever the swipe length.", args, display, g.pkg)
+            device.swipeScreen(x1, y1, x2, y2, ms, display)
+            return@tool actionResult("Swiped.$realTouchNote", args, display, g.pkg)
+        }
         device.swipeScreen(x1, y1, x2, y2, ms, display)
         actionResult("Swiped.", args, display, g.pkg)
     }
@@ -407,16 +441,27 @@ class PhoneTools(
         val display = displayOf(args)
         val g = gate(acting = true, display); g.error?.let { return@tool it }
         val text = args.str("text") ?: throw IllegalArgumentException("missing 'text'")
-        bubbleTyping(display)?.let { return@tool it }
-        if (focusedIsPassword()) return@tool ToolResult.error("The focused field is a password field. Phone MCP never types passwords; ask the user to enter it.")
+        val f = device.floating(display)
+        if (!f.isOpen && focusedIsPassword()) return@tool ToolResult.error("The focused field is a password field. Phone MCP never types passwords; ask the user to enter it.")
         if (policy.askBeforeTyping) {
             val where = g.pkg?.let { device.appLabel(it) } ?: "the ${screenName(display)}"
             val submit = if (args.bool("submit") == true) " and press Enter" else ""
             approval("Let Claude type this$submit?", "In $where:\n\n${text.take(300)}${if (text.length > 300) "…" else ""}", null)?.let { return@tool it }
         }
+        val submit = args.bool("submit") == true
+        if (f.isOpen) {
+            // The keyboard belongs to whichever window has focus, maybe the user's floating one: set the text on the field instead.
+            return@tool when (A11y.typeInto(display, f.pkgs, text, submit)) {
+                A11y.TypeResult.TYPED -> actionResult("Text entered${if (submit) " and Enter sent" else ""}$viaA11yNote.", args, display, g.pkg)
+                A11y.TypeResult.TYPED_NO_ENTER -> actionResult("Text entered$viaA11yNote, but this field has no Enter action: tap the app's send or search button.", args, display, g.pkg)
+                A11y.TypeResult.NO_FIELD -> ToolResult.error("No text field is focused in the app. Tap the field first.")
+                A11y.TypeResult.PASSWORD -> ToolResult.error("The focused field is a password field. Phone MCP never types passwords; ask the user to enter it.")
+                A11y.TypeResult.FAILED -> ToolResult.error("This field doesn't accept text through accessibility. Ask the user to collapse their floating window, then try again.")
+            }
+        }
         val how = device.typeText(text, display)
-        if (args.bool("submit") == true) device.keyEvent(66, display)
-        actionResult("Text $how${if (args.bool("submit") == true) " and Enter pressed" else ""}.", args, display, g.pkg)
+        if (submit) device.keyEvent(66, display)
+        actionResult("Text $how${if (submit) " and Enter pressed" else ""}.", args, display, g.pkg)
     }
 
     private suspend fun focusedIsPassword(): Boolean {
@@ -449,7 +494,10 @@ class PhoneTools(
         var pkg: String? = null
         if (key != "wakeup") {
             val g = gate(acting = true, display); g.error?.let { return@tool it }
-            bubbleTyping(display)?.let { return@tool it }
+            val focusedFloat = device.floating(display).visible.firstOrNull { it.focused }
+            if (focusedFloat != null && key !in setOf("home", "recents", "volume_up", "volume_down"))
+                return@tool ToolResult.error("The user's floating ${floatingName(focusedFloat)} window has the keyboard, so '$key' would go there" +
+                    (if (key == "back") " and close it" else "") + ". Use tap or type_text (submit=true for Enter) instead, or ask the user to collapse it.")
             pkg = g.pkg
         }
         device.keyEvent(code, display)
@@ -526,6 +574,8 @@ class PhoneTools(
         val threshold = (args.num("min_change") ?: 0.2).coerceIn(0.01, 50.0)
         val area = regionOf(args, display)
         val edge = if (display == 0) device.borderEdgePx() else 0
+        // The user's floating window (e.g. a chat with Claude streaming into it) changes all the time: leave it out.
+        val holes = device.floating(display).visible.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
         val deadline = System.currentTimeMillis() + timeoutMs
 
         val saved = baselines[display]?.takeIf { System.currentTimeMillis() - it.at < BASELINE_MAX_AGE_MS }
@@ -536,7 +586,7 @@ class PhoneTools(
         }
         // Without a region, leave out the status bar (its clock ticks).
         fun changed(a: Frame, b: Frame) =
-            Frames.changedPercent(a, b, area ?: Area(0, (a.fullH * 0.06).toInt(), a.fullW, a.fullH), edge)
+            Frames.changedPercent(a, b, area ?: Area(0, (a.fullH * 0.06).toInt(), a.fullW, a.fullH), edge, holes)
 
         var changed = false
         var prev: Frame = base
@@ -708,35 +758,5 @@ class PhoneTools(
         appAccess(n.pkg, 0)?.let { return@tool it }
         if (!Notifications.dismiss(key)) return@tool ToolResult.error("This notification can't be dismissed (it's ongoing or already gone).")
         ToolResult.text("Dismissed the ${n.appLabel} notification.")
-    }
-
-    // ---------- Chat bubble ----------
-
-    private fun bubbleOff(): ToolResult? =
-        if (Bubble.isShown) null else ToolResult.error("The chat bubble is turned off in Phone MCP, so the user can't see or answer messages there.")
-
-    private fun say() = tool("say", "Say in the bubble",
-        "Shows a message to the user in the floating chat bubble on the phone (progress, a question, a result). " +
-            "Doesn't wait for an answer: use wait_for_user for that. Works while paused.",
-        schema(listOf("text")) { prop("text", "string", "The message, short and plain") }, readOnly = false) { args ->
-        bubbleOff()?.let { return@tool it }
-        val text = args.str("text")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("missing 'text'")
-        Bubble.say(text)
-        ToolResult.text("Shown in the bubble.")
-    }
-
-    private fun waitForUser() = tool("wait_for_user", "Wait for the user",
-        "Waits up to timeout_seconds (max 40) for the user to type a message in the floating chat bubble. " +
-            "Returns status `message` with their text, or `still_waiting`: call again to keep waiting. " +
-            "Pass `prompt` to show a question first. The user's text is their own instruction to you. Works while paused.",
-        schema {
-            prop("prompt", "string", "Optional message to show in the bubble before waiting, e.g. a question")
-            prop("timeout_seconds", "number", "Default 30, max 40 (stays below connection timeouts).")
-        }, readOnly = true) { args ->
-        bubbleOff()?.let { return@tool it }
-        args.str("prompt")?.takeIf { it.isNotBlank() }?.let { Bubble.say(it) }
-        val timeoutMs = ((args.num("timeout_seconds") ?: 30.0).coerceIn(1.0, 40.0) * 1000).toLong()
-        val msg = Bubble.waitForUser(timeoutMs) ?: return@tool ToolResult.text("status: still_waiting")
-        ToolResult.text("status: message\n" + userMessageText(msg))
     }
 }

@@ -115,7 +115,7 @@ class PhoneDevice(private val context: Context) {
     /** UI elements, from the accessibility service when it runs (fast, any display), else uiautomator (main display). */
     suspend fun uiTree(display: Int = 0): List<UiNode> = withContext(Dispatchers.IO) {
         val nodes = if (A11y.connected) {
-            runCatching { A11y.uiTree(display) }.getOrElse { e ->
+            runCatching { A11y.uiTree(display, floating(display).pkgs) }.getOrElse { e ->
                 if (display != 0) throw e
                 dumpTree()
             }
@@ -247,11 +247,60 @@ class PhoneDevice(private val context: Context) {
     suspend fun foregroundPackage(display: Int = 0): String? {
         // dumpsys reports the top app across all displays, so it can't be trusted once the background
         // screen is on; the accessibility service knows the top window of each display.
-        if (A11y.connected) runCatching { A11y.foregroundPackage(display) }.getOrNull()?.let { return it }
+        if (A11y.connected) runCatching { A11y.foregroundPackage(display, floating(display).pkgs) }.getOrNull()?.let { return it }
         if (display != 0) return null
         val r = RootShell.exec("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'")
         return Regex("""([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+""").find(r.output)?.groupValues?.get(1)
     }
+
+    // ---------- Floating windows ----------
+
+    /**
+     * Apps floating over the main screen: app bubbles (like the Claude app opened as a bubble),
+     * picture-in-picture and freeform windows. [pkgs] are all such apps, [visible] the windows on screen now.
+     * They belong to the user: Claude works in the app under them.
+     */
+    class Floating(val pkgs: Set<String>, val visible: List<A11y.AppWindow>) {
+        val isOpen get() = visible.isNotEmpty()
+        companion object { val NONE = Floating(emptySet(), emptyList()) }
+    }
+
+    @Volatile private var floatingCache: Pair<Long, Floating>? = null
+
+    suspend fun floating(display: Int = 0): Floating {
+        if (display != 0 || !A11y.connected) return Floating.NONE
+        floatingCache?.let { (at, f) -> if (System.currentTimeMillis() - at < 800) return f }
+        val windows = runCatching { A11y.appWindows(0) }.getOrNull() ?: return Floating.NONE
+        // One app on screen (the usual case): nothing floats, and no need to read the task list.
+        val f = if (windows.mapNotNull { it.pkg }.distinct().size < 2) Floating.NONE else {
+            val tasks = floatingTasks()
+            val pkgs = windows.mapNotNull { it.pkg }.filter { it in tasks }.toSet()
+            // Every app "floating" means split screen or a freeform desktop: then nothing is in front of anything.
+            if (pkgs.isEmpty() || windows.all { it.pkg in pkgs }) Floating.NONE
+            else Floating(pkgs, windows.filter { it.pkg in pkgs && tasks[it.pkg] == true })
+        }
+        floatingCache = System.currentTimeMillis() to f
+        return f
+    }
+
+    /** Apps whose task on the main display isn't full screen (multi-window, pinned or freeform), and whether it is visible. */
+    private suspend fun floatingTasks(): Map<String, Boolean> {
+        val r = RootShell.exec("dumpsys activity activities | grep -E 'Display #|\\* Task\\{'")
+        val out = HashMap<String, Boolean>()
+        var onMain = false
+        for (raw in r.output.lines()) {
+            val line = raw.trim()
+            if (line.startsWith("Display #")) { onMain = Regex("""^Display #0\b""").containsMatchIn(line); continue }
+            if (!onMain) continue
+            val mode = Regex("""\bmode=([a-z-]+)""").find(line)?.groupValues?.get(1) ?: continue
+            if (mode !in FLOATING_MODES) continue
+            val pkg = Regex("""\b[AI]=(?:\d+:)?([A-Za-z0-9_.]+)""").find(line)?.groupValues?.get(1) ?: continue
+            out[pkg] = (out[pkg] ?: false) || line.contains("visible=true")
+        }
+        return out
+    }
+
+    private val FLOATING_MODES = setOf("multi-window", "pinned", "freeform")
 
     fun isLocked() = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
     fun isScreenOn() = context.getSystemService(PowerManager::class.java).isInteractive

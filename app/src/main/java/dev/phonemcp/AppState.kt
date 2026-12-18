@@ -72,10 +72,6 @@ class Prefs(context: Context) {
         get() = p.getFloat("shot_scale", 0.5f)
         set(v) = p.edit().putFloat("shot_scale", v).apply()
 
-    var bubbleEnabled: Boolean
-        get() = p.getBoolean("bubble", true)
-        set(v) = p.edit().putBoolean("bubble", v).apply()
-
     var notificationsAllowed: Boolean
         get() = p.getBoolean("notifications", true)
         set(v) = p.edit().putBoolean("notifications", v).apply()

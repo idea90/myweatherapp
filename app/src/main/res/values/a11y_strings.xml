@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Lets Phone MCP read the screen quickly while the MCP server is running. It never taps or types.</string>
+    <string name="a11y_description">Lets Phone MCP read the screen quickly while the MCP server is running. While you have an app bubble open, it also clicks, scrolls and enters text for Claude in the app below, so your bubble stays open.</string>
 </resources>

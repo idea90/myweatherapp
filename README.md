@@ -3,9 +3,9 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.5.4. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.6.0. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
-chat bubble, orange border) passed a first test on the phone; approval prompts are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
+orange border) passed a first test on the phone; approval prompts and floating windows (0.6.0) are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
 
 ## What works
 
@@ -15,11 +15,11 @@ chat bubble, orange border) passed a first test on the phone; approval prompts a
 | Connection | Built-in Cloudflare **quick tunnel** (random `https://….trycloudflare.com` URL, no account). **Tailscale Funnel** (fixed `https://<name>.<tailnet>.ts.net` URL, free Tailscale account). **Local only** mode for testing with `adb forward`. |
 | Auth | 256-bit random secret in the URL path (`/mcp/<secret>`). Every other path returns an empty 404. Regenerate button. The secret is never logged. |
 | Backend | Root only (Magisk / KernelSU / APatch), through one long-lived `su` shell. |
-| Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change`, `wait_for_text`, `background_screen`, `list_notifications`, `open_notification`, `dismiss_notification`, `say`, `wait_for_user`. Screen tools take `display: "main" \| "background"`. `screenshot`, `wait_for_screen_change` and `screenshot_after` take a `region` to return only part of the screen (say a chess board); taps keep full-screen coordinates. |
-| Fast screen reading | A read-only accessibility service, switched on through root while the server runs and off on Stop. The UI tree takes milliseconds instead of 1–3 s, works during animations, and can wait for text. Falls back to `uiautomator` if it can't start. It never taps or types. |
+| Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change`, `wait_for_text`, `background_screen`, `list_notifications`, `open_notification`, `dismiss_notification`. Screen tools take `display: "main" \| "background"`. `screenshot`, `wait_for_screen_change` and `screenshot_after` take a `region` to return only part of the screen (say a chess board); taps keep full-screen coordinates. |
+| Fast screen reading | A read-only accessibility service, switched on through root while the server runs and off on Stop. The UI tree takes milliseconds instead of 1–3 s, works during animations, and can wait for text. Falls back to `uiautomator` if it can't start. It only taps, scrolls or enters text while a floating window is open (see below). |
 | Background screen | `background_screen` starts a second 720×1600 screen through Android's "simulate secondary display" feature (root). Claude works there while you use the phone; you see it as a floating window you can drag and pinch. The settings it changes (including "Force desktop mode on external displays", turned off while it runs) are restored on stop. |
 | Notifications | List, open and dismiss, through a notification listener granted through root while the server runs (switch in the app). Notifications from blocked apps are left out; Ask apps show without content. Android 15+ already hides one-time codes from listeners like this one. |
-| Chat bubble | A floating chat box over every app while the server runs (switch in the app). Drag it anywhere; tap to open. Claude writes with `say`; what you type reaches Claude through `wait_for_user`, or attached to its next tool call, so you can redirect it mid-task. Pause/Resume and Stop buttons. Claude can't use the bubble: taps on its area are refused, typing and keys are refused while it's open, and it's left out of the UI tree. |
+| Floating windows | Chat with Claude from the Claude app opened as a bubble (long-press its icon, Bubble) while Claude works full screen under it. Phone MCP finds floating apps (app bubbles, picture-in-picture, freeform windows) in Android's task list and treats them as yours: they are left out of the foreground app (so app access rules apply to the app underneath), the UI tree and `wait_for_screen_change`; taps on them are refused; keys are refused while one has the keyboard. While one is open, taps, typing and quick swipes go through accessibility actions (click, set text, scroll), because a real touch outside an open bubble closes it and typed keys would go into your chat. Big targets (a game board, a whole page) still get a real touch, since an accessibility click lands in the element's middle. Screenshots still show the window; the result says where it is. 0.6.0 replaces Phone MCP's own chat bubble with this. |
 | App access and approvals | Per app: Allow, Ask or Block, plus a default for apps not in the list. **Ask** shows a prompt on the phone the first time Claude uses the app after each Start (Deny / Allow once / Allow for this session). Optional prompts before typing, closing apps and opening notifications. While a prompt is on screen, Claude's taps, swipes and keys on the main screen are refused, and the prompt is part of this app, which is always blocked, so Claude can't answer its own request. Prompts aren't shown over the lock screen. |
 | Safety | Fixed block list (this app, root managers, password managers, authenticators, Settings) checked on the server before every screen tool. Refuses to act while the phone is locked. Refuses to type into password fields, and hides their content in the UI tree. Pause/Stop in the notification. Auto-pause after 15 min idle (configurable): the tunnel and URL stay up, tool calls are refused until you tap Resume. |
 | Orange border | While Claude uses the main screen, a solid orange line runs around the screen's edges (following its rounded corners). It brightens briefly on each action and fades out 15 s after Claude's last call, or at once on Pause/Stop. Drawn through the accessibility service (a trusted overlay, so it never blocks your touches); if that isn't running, through an ordinary overlay at 80% opacity, the most Android allows before it blocks touches. Switch in the app. It shows up in Claude's screenshots, and Claude is told to ignore it. |
@@ -100,11 +100,11 @@ Version 0.5.1, Cloudflare, same phone:
 | List notifications (one from a blocked app left out) | ✅ |
 | Open Clock, tap the Alarms tab | ✅ |
 | Background screen: start, open an app there, floating window on the main screen, stop | ✅ in 0.5.3. Before that, the developer option "Force desktop mode on external displays" made apps open as small windows; 0.5.3 turns it off while the background screen runs (restored on stop), and Chrome then opened full screen. An app that was already used as a window there may keep its title bar. A taskbar still shows at the bottom of the background screen. |
-| Chat bubble: `wait_for_user` showed the question, the user's reply came back | ✅ |
+| Chat bubble (removed in 0.6.0): `wait_for_user` showed the question, the user's reply came back | ✅ |
 | Chess on chess.com against a bot, on the background screen, by tapping squares | ✅ won by checkmate. Moving pieces, castling and promotion all worked. `wait_for_screen_change` never noticed the bot's reply in 0.5.3: it averaged the change over the whole screen, and one piece moving stayed under its threshold. 0.5.4 counts changed pixels instead, compares against the screen just after Claude's move, and can watch only a region. |
 | 0.5.4: two taps, then `wait_for_screen_change` with the board as `region`, for three chess moves | ✅ caught all three bot replies and returned only the board (one 360×360 image per move instead of up to two full-screen images). `screenshot_after` with a region also returned just the board, but 0.7 s after the tap is too early for the bot's reply. |
 
-Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, the block list, auto-pause and Resume.
+Still to test: approval prompts (needs an app set to Ask), floating windows (0.6.0), the border fading out, Lao text input, the block list, auto-pause and Resume.
 
 ## Testing without Claude (local only mode)
 
@@ -170,13 +170,12 @@ app/src/main/java/dev/phonemcp/
   device/PhoneDevice.kt screenshots, UI tree, input, apps, device state
   device/Frames.kt      change detection for wait_for_screen_change (unit tested)
   device/PhoneTools.kt  the MCP tools, their descriptions, and the per-call checks (block list, app access, approvals)
-  a11y/                 read-only accessibility service: fast UI tree and screenshots on any display, wait for text
+  a11y/                 accessibility service: fast UI tree and screenshots on any display, wait for text, and clicks / text / scrolls while a floating window is open
   display/              background screen (simulated secondary display through root)
   notify/               notification listener: list, open, dismiss
   policy/               per-app Allow/Ask/Block, approval queue, approval prompt, App access screen
   border/               the orange "Claude is in control" frame (overlay window)
   ui/                   theme and shared Compose parts (list rows, switches, buttons)
-  bubble/               floating chat bubble (overlay window with Compose), say / wait_for_user message queue
   tunnel/QuickTunnel.kt runs cloudflared, parses the URL, restarts with backoff (10 min on a Cloudflare 429)
   tunnel/FunnelTunnel.kt runs the Tailscale Funnel helper as root, shows the login link and the fixed URL
   McpService.kt         foreground service: server + tunnel + idle timer + notification

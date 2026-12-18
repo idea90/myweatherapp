@@ -40,6 +40,16 @@ class FramesTest {
         assertEquals(0.0, Frames.changedPercent(blank, border, edge = 20), 0.0)
     }
 
+    @Test fun excludedAreasDontCount() {
+        // A floating chat window over the top half changes, the app below doesn't.
+        val chat = frame { _, y -> if (y < 200) 0 else 200 }
+        assertTrue(Frames.changedPercent(blank, chat) > 40)
+        assertEquals(0.0, Frames.changedPercent(blank, chat, exclude = listOf(Area(0, 0, 720, 800))), 0.0)
+        // Changes outside the hole still count, as a share of what is left.
+        val both = frame { x, y -> if (y < 200 || (x < 18 && y >= 200)) 0 else 200 }
+        assertEquals(10.0, Frames.changedPercent(blank, both, exclude = listOf(Area(0, 0, 720, 800))), 1e-9)
+    }
+
     @Test fun differentSizesCountAsChanged() {
         val other = Frame(IntArray(180 * 300), 180, 300, 720, 1200)
         assertEquals(100.0, Frames.changedPercent(blank, other), 0.0)

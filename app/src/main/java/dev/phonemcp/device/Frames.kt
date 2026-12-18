@@ -24,9 +24,10 @@ object Frames {
 
     /**
      * Percent of the pixels in [area] (the whole frame when null) that changed between [a] and [b].
-     * [edge] screen pixels are left out on every side, where the orange border is drawn.
+     * [edge] screen pixels are left out on every side, where the orange border is drawn, and so are
+     * [exclude] areas (the user's floating windows, whose own changes don't count).
      */
-    fun changedPercent(a: Frame, b: Frame, area: Area? = null, edge: Int = 0): Double {
+    fun changedPercent(a: Frame, b: Frame, area: Area? = null, edge: Int = 0, exclude: List<Area> = emptyList()): Double {
         if (a.w != b.w || a.h != b.h) return 100.0
         val sx = a.w.toDouble() / a.fullW
         val sy = a.h.toDouble() / a.fullH
@@ -39,12 +40,20 @@ object Frames {
         val ey = ceil(edge * sy).toInt()
         l = max(l, ex); t = max(t, ey); r = min(r, a.w - ex); btm = min(btm, a.h - ey)
         if (r <= l || btm <= t) return 0.0
+        val holes = exclude.map {
+            intArrayOf(floor(it.left * sx).toInt(), floor(it.top * sy).toInt(), ceil(it.right * sx).toInt(), ceil(it.bottom * sy).toInt())
+        }
         var n = 0
+        var total = 0
         for (y in t until btm) {
             val row = y * a.w
-            for (x in l until r) if (abs(a.grey[row + x] - b.grey[row + x]) > PIXEL_DELTA) n++
+            for (x in l until r) {
+                if (holes.any { h -> x >= h[0] && x < h[2] && y >= h[1] && y < h[3] }) continue
+                total++
+                if (abs(a.grey[row + x] - b.grey[row + x]) > PIXEL_DELTA) n++
+            }
         }
-        return n * 100.0 / ((r - l) * (btm - t))
+        return if (total == 0) 0.0 else n * 100.0 / total
     }
 
     /** [area] limited to a [w]x[h] screen, or null when nothing is left. */

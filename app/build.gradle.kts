@@ -22,8 +22,8 @@ android {
         applicationId = "dev.phonemcp"
         minSdk = 31
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.5.4"
+        versionCode = 17
+        versionName = "0.6.0"
         // cloudflared is built for arm64 only (Pixel 9).
         ndk { abiFilters += "arm64-v8a" }
     }

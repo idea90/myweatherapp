@@ -30,8 +30,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import dev.phonemcp.a11y.A11y
 import dev.phonemcp.border.ControlBorder
-import dev.phonemcp.bubble.Bubble
-import dev.phonemcp.bubble.BubbleActions
 import dev.phonemcp.display.BackgroundDisplay
 import dev.phonemcp.notify.Notifications
 import dev.phonemcp.policy.AppPolicy
@@ -49,8 +47,6 @@ class McpService : Service() {
         const val ACTION_START = "dev.phonemcp.START"
         const val ACTION_STOP = "dev.phonemcp.STOP"
         const val ACTION_TOGGLE_PAUSE = "dev.phonemcp.TOGGLE_PAUSE"
-        /** Re-reads the bubble setting while running. */
-        const val ACTION_SHOW_BUBBLE = "dev.phonemcp.SHOW_BUBBLE"
         private const val CHANNEL = "server"
         private const val NOTIF_ID = 1
 
@@ -71,10 +67,6 @@ class McpService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { shutdown("Stopped"); return START_NOT_STICKY }
-            ACTION_SHOW_BUBBLE -> {
-                if (server != null) { if (Prefs(this).bubbleEnabled) showBubble() else Bubble.hide() }
-                return START_NOT_STICKY
-            }
             ACTION_TOGGLE_PAUSE -> {
                 // Resuming restarts the idle timer, so it doesn't pause again straight away.
                 lastActivity = System.currentTimeMillis()
@@ -166,24 +158,13 @@ class McpService : Service() {
         if (!A11y.enable()) AppState.addTunnelLog("Phone MCP: accessibility service didn't start; using uiautomator for the UI tree.")
         if (prefs.notificationsAllowed && !Notifications.ensureAccess(this))
             AppState.addTunnelLog("Phone MCP: notification access didn't connect.")
-        if (prefs.bubbleEnabled) showBubble()
         ControlBorder.enabled = prefs.borderEnabled
         ControlBorder.attach(this)
-    }
-
-    fun showBubble() {
-        val ok = Bubble.show(this, object : BubbleActions {
-            override fun togglePause() = send(this@McpService, ACTION_TOGGLE_PAUSE)
-            override fun stop() = send(this@McpService, ACTION_STOP)
-        })
-        if (!ok) AppState.addTunnelLog("Phone MCP: can't show the chat bubble (not allowed to draw over other apps).")
     }
 
     /** Undoes [enableExtras] and the background screen. Runs after the service scope is cancelled. */
     private fun disableExtras() {
         Approvals.clearSession()
-        Bubble.hide()
-        Bubble.reset()
         ControlBorder.detach()
         CoroutineScope(Dispatchers.IO).launch {
             withContext(NonCancellable) {
