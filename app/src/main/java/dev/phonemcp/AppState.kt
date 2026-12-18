@@ -76,6 +76,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("notifications", true)
         set(v) = p.edit().putBoolean("notifications", v).apply()
 
+    /** Keep the screen from timing out while Claude is working. */
+    var keepScreenOn: Boolean
+        get() = p.getBoolean("keep_screen_on", true)
+        set(v) = p.edit().putBoolean("keep_screen_on", v).apply()
+
     /** The orange frame around the screen while Claude uses it. */
     var borderEnabled: Boolean
         get() = p.getBoolean("border", true)

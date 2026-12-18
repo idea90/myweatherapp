@@ -207,6 +207,10 @@ private fun HomeScreen(onOpenAppAccess: () -> Unit) {
         ListRow("Orange border", "Outline the screen while Claude is using it") {
             PlainSwitch(border, { on -> border = on; prefs.borderEnabled = on; ControlBorder.enabled = on })
         }
+        var keepOn by remember { mutableStateOf(prefs.keepScreenOn) }
+        ListRow("Keep screen on", "While Claude is working, until 2 min after its last action") {
+            PlainSwitch(keepOn, { on -> keepOn = on; prefs.keepScreenOn = on })
+        }
         var notif by remember { mutableStateOf(prefs.notificationsAllowed) }
         val scope = rememberCoroutineScope()
         ListRow("Notifications", "Let Claude read, open and clear them") {

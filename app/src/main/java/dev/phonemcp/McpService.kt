@@ -49,6 +49,8 @@ class McpService : Service() {
         const val ACTION_TOGGLE_PAUSE = "dev.phonemcp.TOGGLE_PAUSE"
         private const val CHANNEL = "server"
         private const val NOTIF_ID = 1
+        /** How long the screen stays on after Claude's last tool call. */
+        private const val SCREEN_ON_MS = 2 * 60_000L
 
         fun send(context: Context, action: String) {
             val i = Intent(context, McpService::class.java).setAction(action)
@@ -61,6 +63,8 @@ class McpService : Service() {
     private var tunnel: Tunnel? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var lastActivity = System.currentTimeMillis()
+    @Volatile private var lastToolCall = 0L
+    private var screenLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -72,6 +76,7 @@ class McpService : Service() {
                 lastActivity = System.currentTimeMillis()
                 AppState.update { it.copy(paused = !it.paused, autoPaused = false) }
                 if (AppState.paused) ControlBorder.hide()
+                updateScreenLock()
                 if (server != null) notifyNow()
                 return START_NOT_STICKY
             }
@@ -104,7 +109,11 @@ class McpService : Service() {
             val handler = McpHandler(
                 tools = tools.all, serverName = "phone-mcp", serverVersion = BuildConfig.VERSION_NAME,
                 instructions = SERVER_INSTRUCTIONS,
-                onToolCall = { AppState.addActivity(it); lastActivity = System.currentTimeMillis() },
+                onToolCall = {
+                    AppState.addActivity(it)
+                    lastActivity = System.currentTimeMillis(); lastToolCall = lastActivity
+                    updateScreenLock()
+                },
             )
             val port = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
             val http = HttpServer(port, { prefs.secret }, handler, onRequest = { lastActivity = System.currentTimeMillis() })
@@ -144,6 +153,42 @@ class McpService : Service() {
                 }
             }
             idleWatch(prefs.idleMinutes)
+            screenWatch()
+        }
+    }
+
+    // ---------- Keep the screen on ----------
+
+    /**
+     * Holds a screen wake lock while Claude is working: the setting is on, Claude isn't paused, the phone is
+     * unlocked, and the last tool call was less than [SCREEN_ON_MS] ago. It never turns the screen on, and the
+     * power button still turns it off (the phone then locks, and the lock is let go).
+     */
+    @Synchronized
+    private fun updateScreenLock() {
+        val s = AppState.ui.value
+        val want = server != null && Prefs(this).keepScreenOn && !s.paused &&
+            System.currentTimeMillis() - lastToolCall < SCREEN_ON_MS &&
+            !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        val held = screenLock?.isHeld == true
+        if (want && !held) {
+            val pm = getSystemService(PowerManager::class.java)
+            // Deprecated in favour of FLAG_KEEP_SCREEN_ON, which needs a window of ours on screen; this has none.
+            @Suppress("DEPRECATION")
+            screenLock = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "PhoneMcp:screen").apply {
+                setReferenceCounted(false)
+                acquire(SCREEN_ON_MS + 30_000L) // a safety timeout; screenWatch lets go sooner
+            }
+        } else if (!want && held) {
+            screenLock?.release()
+            screenLock = null
+        }
+    }
+
+    private fun screenWatch() = scope.launch {
+        while (isActive) {
+            delay(2_000)
+            updateScreenLock()
         }
     }
 
@@ -247,6 +292,7 @@ class McpService : Service() {
         scope.cancel()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
+        synchronized(this) { screenLock?.let { if (it.isHeld) it.release() }; screenLock = null }
     }
 
     override fun onDestroy() {
