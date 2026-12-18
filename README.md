@@ -1,9 +1,9 @@
 # Phone MCP
 
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
-You tap the big **Start** button, copy the URL, and add it in Claude as a custom connector.
+You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.5.0. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.5.1. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
 chat bubble, orange border) are not yet tested on the phone (see [Tested on the phone](#tested-on-the-phone)).
 
@@ -22,8 +22,8 @@ chat bubble, orange border) are not yet tested on the phone (see [Tested on the 
 | Chat bubble | A floating chat box over every app while the server runs (switch in the app). Drag it anywhere; tap to open. Claude writes with `say`; what you type reaches Claude through `wait_for_user`, or attached to its next tool call, so you can redirect it mid-task. Pause/Resume and Stop buttons. Claude can't use the bubble: taps on its area are refused, typing and keys are refused while it's open, and it's left out of the UI tree. |
 | App access and approvals | Per app: Allow, Ask or Block, plus a default for apps not in the list. **Ask** shows a prompt on the phone the first time Claude uses the app after each Start (Deny / Allow once / Allow for this session). Optional prompts before typing, closing apps and opening notifications. While a prompt is on screen, Claude's taps, swipes and keys on the main screen are refused, and the prompt is part of this app, which is always blocked, so Claude can't answer its own request. Prompts aren't shown over the lock screen. |
 | Safety | Fixed block list (this app, root managers, password managers, authenticators, Settings) checked on the server before every screen tool. Refuses to act while the phone is locked. Refuses to type into password fields, and hides their content in the UI tree. Pause/Stop in the notification. Auto-pause after 15 min idle (configurable): the tunnel and URL stay up, tool calls are refused until you tap Resume. |
-| Orange border | While Claude uses the main screen, a glowing orange frame runs around the screen's edges (following its rounded corners). It flashes on each action and fades out 15 s after Claude's last call, or at once on Pause/Stop. Drawn through the accessibility service (a trusted overlay, so it never blocks your touches); if that isn't running, through an ordinary overlay at 80% opacity, the most Android allows before it blocks touches. Switch in the app. It shows up in Claude's screenshots, and Claude is told to ignore it. |
-| UI | Its own dark look instead of Material You: warm charcoal with an orange accent, Space Grotesk / Inter / JetBrains Mono fonts and Material Symbols icons (all bundled, no Google services). A glowing power button that shows stopped / connecting / live / paused, the connector URL with its secret hidden until you tap the eye, Copy / QR / Pause, live stats, connection switch, settings, App access screen, activity timeline with per-tool icons, diagnostics log. The chat bubble and the approval prompt use the same look. |
+| Orange border | While Claude uses the main screen, a solid orange line runs around the screen's edges (following its rounded corners). It brightens briefly on each action and fades out 15 s after Claude's last call, or at once on Pause/Stop. Drawn through the accessibility service (a trusted overlay, so it never blocks your touches); if that isn't running, through an ordinary overlay at 80% opacity, the most Android allows before it blocks touches. Switch in the app. It shows up in Claude's screenshots, and Claude is told to ignore it. |
+| UI | A plain, light settings-style screen: one Server switch with a status line, the connector URL (secret hidden until you tap Show) with Copy / QR code / Pause, connection choice, what Claude may do, session settings, activity list, tunnel log. Orange is used only for "Claude is using the phone". The phone's own font; no Google services. The chat bubble, approval prompt and App access screen match. |
 
 ## Not built yet
 
@@ -162,7 +162,7 @@ app/src/main/java/dev/phonemcp/
   notify/               notification listener: list, open, dismiss
   policy/               per-app Allow/Ask/Block, approval queue, approval prompt, App access screen
   border/               the orange "Claude is in control" frame (overlay window)
-  ui/                   theme (colours, fonts) and shared Compose components (power button, panels, switches)
+  ui/                   theme and shared Compose parts (list rows, switches, buttons)
   bubble/               floating chat bubble (overlay window with Compose), say / wait_for_user message queue
   tunnel/QuickTunnel.kt runs cloudflared, parses the URL, restarts with backoff (10 min on a Cloudflare 429)
   tunnel/FunnelTunnel.kt runs the Tailscale Funnel helper as root, shows the login link and the fixed URL
@@ -173,5 +173,4 @@ tools/                  build scripts, cloudflared DNS patch, tsfunnel (Go helpe
 
 ## Credits
 
-Fonts bundled in `app/src/main/res/font/`, under the SIL Open Font License 1.1 (texts in `licenses/`):
-Space Grotesk, Inter, JetBrains Mono. Icons: Material Symbols Rounded (Apache 2.0), converted to vector drawables.
+Icons: Material Symbols Rounded (Apache 2.0), converted to vector drawables.

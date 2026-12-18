@@ -4,25 +4,21 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
-import android.graphics.SweepGradient
 import android.os.Handler
 import android.os.Looper
 import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowManager
-import android.view.animation.LinearInterpolator
 import dev.phonemcp.a11y.PhoneA11yService
 
 /**
- * The glowing orange frame around the screen while Claude is using the phone.
+ * The orange frame around the screen while Claude is using the phone.
  *
- * Every tool that looks at or acts on the main screen calls [pulse]. The frame fades in, shimmers
- * while Claude keeps working, flashes brighter on each action, and fades out [LINGER_MS] after the
+ * Every tool that looks at or acts on the main screen calls [pulse]. The frame fades in, stays while
+ * Claude keeps working, brightens briefly on each action, and fades out [LINGER_MS] after the
  * last call (Claude often thinks for several seconds between calls, so a shorter delay would blink).
  *
  * The window never takes touches or focus. It's added through the accessibility service when that's
@@ -106,31 +102,16 @@ object ControlBorder {
     @SuppressLint("ViewConstructor")
     private class BorderView(context: Context) : View(context) {
         private val d = resources.displayMetrics.density
-        private val colors = intArrayOf(
-            0xFFE8551A.toInt(), 0xFFFF7A2F.toInt(), 0xFFFFA25C.toInt(), 0xFFFFD6A8.toInt(),
-            0xFFFFA25C.toInt(), 0xFFFF7A2F.toInt(), 0xFFE8551A.toInt(), 0xFFFF7A2F.toInt(), 0xFFE8551A.toInt(),
-        )
-        // Outer glow, soft glow, then the crisp line.
-        private val layers = listOf(
-            Triple(Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }, 22f * d, 0.10f),
-            Triple(Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }, 12f * d, 0.22f),
-            Triple(Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }, 4.5f * d, 1f),
-        )
+        private val orange = 0xFFE8590C.toInt()
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = orange; strokeWidth = 5f * d }
+        // A soft band just inside the line, so it reads against both light and dark apps.
+        private val soft = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = orange; strokeWidth = 16f * d }
         private val rect = RectF()
-        private val matrix = Matrix()
-        private var gradient: SweepGradient? = null
-        private var angle = 0f
-        private var flash = 0f // extra brightness right after an action, decays to 0
+        private var flash = 0f // 1 right after an action, decays to 0
 
-        private val spin = ValueAnimator.ofFloat(0f, 360f).apply {
-            duration = 4_000
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                angle = it.animatedValue as Float
-                flash = (flash - 0.025f).coerceAtLeast(0f)
-                invalidate()
-            }
+        private val decay = ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = 700
+            addUpdateListener { flash = it.animatedValue as Float; invalidate() }
         }
 
         init {
@@ -139,54 +120,28 @@ object ControlBorder {
         }
 
         fun wake(acting: Boolean) {
-            if (acting) flash = 1f
+            if (acting) decay.start()
             animate().cancel()
-            animate().alpha(1f).setDuration(350).start()
-            if (!spin.isStarted) spin.start()
+            animate().alpha(1f).setDuration(250).start()
         }
 
         fun fadeOut(done: () -> Unit) {
             animate().cancel()
-            animate().alpha(0f).setDuration(600).withEndAction(done).start()
+            animate().alpha(0f).setDuration(400).withEndAction(done).start()
         }
 
-        fun stop() { spin.cancel(); animate().cancel() }
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            gradient = SweepGradient(w / 2f, h / 2f, colors, null)
-            layers.forEach { it.first.shader = gradient }
-        }
+        fun stop() { decay.cancel(); animate().cancel() }
 
         override fun onDraw(canvas: Canvas) {
-            val g = gradient ?: return
-            matrix.setRotate(angle, width / 2f, height / 2f)
-            g.setLocalMatrix(matrix)
             // Follow the screen's own rounded corners where Android reports them.
             val corner = rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: (36f * d)
-            for ((paint, width, baseAlpha) in layers) {
-                paint.strokeWidth = width
-                val boost = if (baseAlpha < 1f) 1f + flash * 1.6f else 1f
-                paint.alpha = (255 * (baseAlpha * boost).coerceAtMost(1f)).toInt()
-                // The line sits along the very edge; glows spread inward from it.
-                val inset = layers.last().second / 2f
-                rect.set(inset, inset, this.width - inset, height - inset)
-                val r = (corner - inset).coerceAtLeast(0f)
-                canvas.drawRoundRect(rect, r, r, paint)
-            }
-            if (flash > 0f) {
-                // A brief white-hot sheen on the line after each action.
-                val p = layers.last().first
-                val keep = p.alpha
-                p.color = Color.WHITE
-                p.alpha = (110 * flash).toInt()
-                p.shader = null
-                val inset = layers.last().second / 2f
-                rect.set(inset, inset, width - inset, height - inset)
-                val r = (corner - inset).coerceAtLeast(0f)
-                canvas.drawRoundRect(rect, r, r, p)
-                p.shader = g
-                p.alpha = keep
-            }
+            val inset = line.strokeWidth / 2f
+            rect.set(inset, inset, width - inset, height - inset)
+            val r = (corner - inset).coerceAtLeast(0f)
+            soft.alpha = (255 * (0.14f + 0.16f * flash)).toInt()
+            canvas.drawRoundRect(rect, r, r, soft)
+            line.alpha = (255 * (0.85f + 0.15f * flash)).toInt()
+            canvas.drawRoundRect(rect, r, r, line)
         }
     }
 }
