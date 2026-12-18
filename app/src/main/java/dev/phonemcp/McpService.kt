@@ -29,6 +29,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import dev.phonemcp.a11y.A11y
+import dev.phonemcp.border.ControlBorder
 import dev.phonemcp.bubble.Bubble
 import dev.phonemcp.bubble.BubbleActions
 import dev.phonemcp.display.BackgroundDisplay
@@ -78,6 +79,7 @@ class McpService : Service() {
                 // Resuming restarts the idle timer, so it doesn't pause again straight away.
                 lastActivity = System.currentTimeMillis()
                 AppState.update { it.copy(paused = !it.paused, autoPaused = false) }
+                if (AppState.paused) ControlBorder.hide()
                 if (server != null) notifyNow()
                 return START_NOT_STICKY
             }
@@ -165,6 +167,8 @@ class McpService : Service() {
         if (prefs.notificationsAllowed && !Notifications.ensureAccess(this))
             AppState.addTunnelLog("Phone MCP: notification access didn't connect.")
         if (prefs.bubbleEnabled) showBubble()
+        ControlBorder.enabled = prefs.borderEnabled
+        ControlBorder.attach(this)
     }
 
     fun showBubble() {
@@ -180,6 +184,7 @@ class McpService : Service() {
         Approvals.clearSession()
         Bubble.hide()
         Bubble.reset()
+        ControlBorder.detach()
         CoroutineScope(Dispatchers.IO).launch {
             withContext(NonCancellable) {
                 runCatching { BackgroundDisplay.stop() }
@@ -233,6 +238,7 @@ class McpService : Service() {
             val s = AppState.ui.value
             if (!s.paused && System.currentTimeMillis() - lastActivity > minutes * 60_000L) {
                 AppState.update { it.copy(paused = true, autoPaused = true) }
+                ControlBorder.hide()
                 notifyNow()
             }
         }

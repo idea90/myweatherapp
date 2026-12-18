@@ -79,4 +79,9 @@ class Prefs(context: Context) {
     var notificationsAllowed: Boolean
         get() = p.getBoolean("notifications", true)
         set(v) = p.edit().putBoolean("notifications", v).apply()
+
+    /** The orange frame around the screen while Claude uses it. */
+    var borderEnabled: Boolean
+        get() = p.getBoolean("border", true)
+        set(v) = p.edit().putBoolean("border", v).apply()
 }

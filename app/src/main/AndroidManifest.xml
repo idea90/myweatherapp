@@ -26,7 +26,7 @@
         android:icon="@drawable/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.PhoneMcp">
 
         <activity
             android:name=".MainActivity"
@@ -54,7 +54,7 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Material.NoActionBar" />
+            android:theme="@style/Theme.PhoneMcp" />
 
         <!-- Fast, read-only screen reading. Switched on through root only while the server runs. -->
         <service

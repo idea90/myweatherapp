@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the Compose palette, so there's no grey flash before the first frame. -->
+    <style name="Theme.PhoneMcp" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0B0B0D</item>
+        <item name="android:colorAccent">#FFFF7A2F</item>
+    </style>
+</resources>
