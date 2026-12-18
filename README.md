@@ -99,7 +99,7 @@ Version 0.5.1, Cloudflare, same phone:
 | Fast screen reading (accessibility service): UI tree, chat bubble left out of it | ✅ |
 | List notifications (one from a blocked app left out) | ✅ |
 | Open Clock, tap the Alarms tab | ✅ |
-| Background screen: start, open Clock there, floating window on the main screen, stop | ✅ but with the developer option "Force desktop mode on external displays" on, apps opened as small windows (`--windowingMode 1` in 0.5.2 didn't help; tapping maximize did). 0.5.3 turns that option off while the background screen runs and restores it on stop; not yet re-tested |
+| Background screen: start, open an app there, floating window on the main screen, stop | ✅ in 0.5.3. Before that, the developer option "Force desktop mode on external displays" made apps open as small windows; 0.5.3 turns it off while the background screen runs (restored on stop), and Chrome then opened full screen. An app that was already used as a window there may keep its title bar. A taskbar still shows at the bottom of the background screen. |
 | Chat bubble: `wait_for_user` showed the question, the user's reply came back | ✅ |
 
 Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, long waits
