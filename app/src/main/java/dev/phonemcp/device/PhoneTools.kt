@@ -424,7 +424,8 @@ class PhoneTools(
         if (display == 0) ControlBorder.pulse(acting = true)
         device.openApp(pkg, display)
         if (args.bool("screenshot_after") == true) delay(800)
-        actionResult("Opened $pkg on the ${screenName(display)}.", args, display, pkg)
+        val note = if (display == 0) "" else " If it shows as a small window with a title bar, tap the maximize button (the square) in its title bar."
+        actionResult("Opened $pkg on the ${screenName(display)}.$note", args, display, pkg)
     }
 
     private fun closeApp() = tool("close_app", "Close app",

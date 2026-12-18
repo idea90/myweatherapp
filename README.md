@@ -3,7 +3,7 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.5.2. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.5.3. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
 chat bubble, orange border) passed a first test on the phone; approval prompts are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
 
@@ -17,7 +17,7 @@ chat bubble, orange border) passed a first test on the phone; approval prompts a
 | Backend | Root only (Magisk / KernelSU / APatch), through one long-lived `su` shell. |
 | Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change`, `wait_for_text`, `background_screen`, `list_notifications`, `open_notification`, `dismiss_notification`, `say`, `wait_for_user`. Screen tools take `display: "main" \| "background"`. |
 | Fast screen reading | A read-only accessibility service, switched on through root while the server runs and off on Stop. The UI tree takes milliseconds instead of 1–3 s, works during animations, and can wait for text. Falls back to `uiautomator` if it can't start. It never taps or types. |
-| Background screen | `background_screen` starts a second 720×1600 screen through Android's "simulate secondary display" feature (root). Claude works there while you use the phone; you see it as a floating window you can drag and pinch. The settings it changes are restored on stop. |
+| Background screen | `background_screen` starts a second 720×1600 screen through Android's "simulate secondary display" feature (root). Claude works there while you use the phone; you see it as a floating window you can drag and pinch. The settings it changes (including "Force desktop mode on external displays", turned off while it runs) are restored on stop. |
 | Notifications | List, open and dismiss, through a notification listener granted through root while the server runs (switch in the app). Notifications from blocked apps are left out; Ask apps show without content. Android 15+ already hides one-time codes from listeners like this one. |
 | Chat bubble | A floating chat box over every app while the server runs (switch in the app). Drag it anywhere; tap to open. Claude writes with `say`; what you type reaches Claude through `wait_for_user`, or attached to its next tool call, so you can redirect it mid-task. Pause/Resume and Stop buttons. Claude can't use the bubble: taps on its area are refused, typing and keys are refused while it's open, and it's left out of the UI tree. |
 | App access and approvals | Per app: Allow, Ask or Block, plus a default for apps not in the list. **Ask** shows a prompt on the phone the first time Claude uses the app after each Start (Deny / Allow once / Allow for this session). Optional prompts before typing, closing apps and opening notifications. While a prompt is on screen, Claude's taps, swipes and keys on the main screen are refused, and the prompt is part of this app, which is always blocked, so Claude can't answer its own request. Prompts aren't shown over the lock screen. |
@@ -99,7 +99,7 @@ Version 0.5.1, Cloudflare, same phone:
 | Fast screen reading (accessibility service): UI tree, chat bubble left out of it | ✅ |
 | List notifications (one from a blocked app left out) | ✅ |
 | Open Clock, tap the Alarms tab | ✅ |
-| Background screen: start, open Clock there, floating window on the main screen, stop | ✅ but the app opened as a small freeform window inside it; 0.5.2 asks for full screen (`--windowingMode 1`), not yet re-tested |
+| Background screen: start, open Clock there, floating window on the main screen, stop | ✅ but with the developer option "Force desktop mode on external displays" on, apps opened as small windows (`--windowingMode 1` in 0.5.2 didn't help; tapping maximize did). 0.5.3 turns that option off while the background screen runs and restores it on stop; not yet re-tested |
 | Chat bubble: `wait_for_user` showed the question, the user's reply came back | ✅ |
 
 Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, long waits
