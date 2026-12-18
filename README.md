@@ -101,10 +101,10 @@ Version 0.5.1, Cloudflare, same phone:
 | Open Clock, tap the Alarms tab | ✅ |
 | Background screen: start, open an app there, floating window on the main screen, stop | ✅ in 0.5.3. Before that, the developer option "Force desktop mode on external displays" made apps open as small windows; 0.5.3 turns it off while the background screen runs (restored on stop), and Chrome then opened full screen. An app that was already used as a window there may keep its title bar. A taskbar still shows at the bottom of the background screen. |
 | Chat bubble: `wait_for_user` showed the question, the user's reply came back | ✅ |
-| Chess on chess.com against a bot, on the background screen, by tapping squares | ✅ won by checkmate. Moving pieces, castling and promotion all worked. `wait_for_screen_change` never noticed the bot's reply in 0.5.3: it averaged the change over the whole screen, and one piece moving stayed under its threshold. 0.5.4 counts changed pixels instead, compares against the screen just after Claude's move, and can watch only a region. Not yet re-tested on the phone. |
+| Chess on chess.com against a bot, on the background screen, by tapping squares | ✅ won by checkmate. Moving pieces, castling and promotion all worked. `wait_for_screen_change` never noticed the bot's reply in 0.5.3: it averaged the change over the whole screen, and one piece moving stayed under its threshold. 0.5.4 counts changed pixels instead, compares against the screen just after Claude's move, and can watch only a region. |
+| 0.5.4: two taps, then `wait_for_screen_change` with the board as `region`, for three chess moves | ✅ caught all three bot replies and returned only the board (one 360×360 image per move instead of up to two full-screen images). `screenshot_after` with a region also returned just the board, but 0.7 s after the tap is too early for the bot's reply. |
 
-Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, the 0.5.4
-`wait_for_screen_change` and `region` in a game, the block list, auto-pause and Resume.
+Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, the block list, auto-pause and Resume.
 
 ## Testing without Claude (local only mode)
 
