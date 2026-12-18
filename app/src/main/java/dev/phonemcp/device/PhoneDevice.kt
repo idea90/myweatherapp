@@ -215,7 +215,9 @@ class PhoneDevice(private val context: Context) {
     suspend fun openApp(pkg: String, display: Int = 0) {
         val component = context.packageManager.getLaunchIntentForPackage(pkg)?.component
             ?: throw IllegalArgumentException("no launchable app with package '$pkg' (use list_apps)")
-        val where = if (display == 0) "" else "--display $display "
+        // On the background screen, ask for full screen: with desktop/freeform windowing on, Android
+        // otherwise opens the app as a small floating window there (seen on crDroid).
+        val where = if (display == 0) "" else "--display $display --windowingMode 1 "
         check(RootShell.exec("am start $where-n ${RootShell.quote(component.flattenToString())}"))
     }
 

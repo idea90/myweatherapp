@@ -3,9 +3,9 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.5.1. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.5.2. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
-chat bubble, orange border) are not yet tested on the phone (see [Tested on the phone](#tested-on-the-phone)).
+chat bubble, orange border) passed a first test on the phone; approval prompts are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
 
 ## What works
 
@@ -91,9 +91,19 @@ Through Claude's connector on a Pixel 9 (December 2026):
 | Screenshots at 0.1, 0.25 and 0.5 scale | ✅ | ✅ (only with the official Tailscale app off) |
 | Open Clock, read it as text, tap the Stopwatch tab, verify with a screenshot | ✅ | ⚠️ about 1 call in 3 failed with Bad Gateway |
 
-Still to test: Lao text input, long waits (`wait_for_screen_change` in a game), the block list, auto-pause and Resume,
-and everything new since 0.3.0: notifications, app access and approval prompts, the background screen, fast screen
-reading, the chat bubble.
+Version 0.5.1, Cloudflare, same phone:
+
+| Check | Result |
+|---|---|
+| Orange border: shows around the whole screen above the status bar, follows the rounded corners, stays on top of other apps | ✅ |
+| Fast screen reading (accessibility service): UI tree, chat bubble left out of it | ✅ |
+| List notifications (one from a blocked app left out) | ✅ |
+| Open Clock, tap the Alarms tab | ✅ |
+| Background screen: start, open Clock there, floating window on the main screen, stop | ✅ but the app opened as a small freeform window inside it; 0.5.2 asks for full screen (`--windowingMode 1`), not yet re-tested |
+| Chat bubble: `wait_for_user` showed the question, the user's reply came back | ✅ |
+
+Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, long waits
+(`wait_for_screen_change` in a game), the block list, auto-pause and Resume.
 
 ## Testing without Claude (local only mode)
 
