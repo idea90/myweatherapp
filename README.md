@@ -3,7 +3,7 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.5.3. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.5.4. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
 chat bubble, orange border) passed a first test on the phone; approval prompts are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
 
@@ -15,7 +15,7 @@ chat bubble, orange border) passed a first test on the phone; approval prompts a
 | Connection | Built-in Cloudflare **quick tunnel** (random `https://….trycloudflare.com` URL, no account). **Tailscale Funnel** (fixed `https://<name>.<tailnet>.ts.net` URL, free Tailscale account). **Local only** mode for testing with `adb forward`. |
 | Auth | 256-bit random secret in the URL path (`/mcp/<secret>`). Every other path returns an empty 404. Regenerate button. The secret is never logged. |
 | Backend | Root only (Magisk / KernelSU / APatch), through one long-lived `su` shell. |
-| Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change`, `wait_for_text`, `background_screen`, `list_notifications`, `open_notification`, `dismiss_notification`, `say`, `wait_for_user`. Screen tools take `display: "main" \| "background"`. |
+| Tools | `get_device_state`, `screenshot`, `get_ui_tree`, `tap`, `tap_element`, `long_press`, `swipe`, `type_text` (Unicode incl. Lao, via clipboard paste), `press_key`, `list_apps`, `open_app`, `close_app`, `wait_for_screen_change`, `wait_for_text`, `background_screen`, `list_notifications`, `open_notification`, `dismiss_notification`, `say`, `wait_for_user`. Screen tools take `display: "main" \| "background"`. `screenshot`, `wait_for_screen_change` and `screenshot_after` take a `region` to return only part of the screen (say a chess board); taps keep full-screen coordinates. |
 | Fast screen reading | A read-only accessibility service, switched on through root while the server runs and off on Stop. The UI tree takes milliseconds instead of 1–3 s, works during animations, and can wait for text. Falls back to `uiautomator` if it can't start. It never taps or types. |
 | Background screen | `background_screen` starts a second 720×1600 screen through Android's "simulate secondary display" feature (root). Claude works there while you use the phone; you see it as a floating window you can drag and pinch. The settings it changes (including "Force desktop mode on external displays", turned off while it runs) are restored on stop. |
 | Notifications | List, open and dismiss, through a notification listener granted through root while the server runs (switch in the app). Notifications from blocked apps are left out; Ask apps show without content. Android 15+ already hides one-time codes from listeners like this one. |
@@ -101,9 +101,10 @@ Version 0.5.1, Cloudflare, same phone:
 | Open Clock, tap the Alarms tab | ✅ |
 | Background screen: start, open an app there, floating window on the main screen, stop | ✅ in 0.5.3. Before that, the developer option "Force desktop mode on external displays" made apps open as small windows; 0.5.3 turns it off while the background screen runs (restored on stop), and Chrome then opened full screen. An app that was already used as a window there may keep its title bar. A taskbar still shows at the bottom of the background screen. |
 | Chat bubble: `wait_for_user` showed the question, the user's reply came back | ✅ |
+| Chess on chess.com against a bot, on the background screen, by tapping squares | ✅ won by checkmate. Moving pieces, castling and promotion all worked. `wait_for_screen_change` never noticed the bot's reply in 0.5.3: it averaged the change over the whole screen, and one piece moving stayed under its threshold. 0.5.4 counts changed pixels instead, compares against the screen just after Claude's move, and can watch only a region. Not yet re-tested on the phone. |
 
-Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, long waits
-(`wait_for_screen_change` in a game), the block list, auto-pause and Resume.
+Still to test: approval prompts (needs an app set to Ask), the border fading out, Lao text input, the 0.5.4
+`wait_for_screen_change` and `region` in a game, the block list, auto-pause and Resume.
 
 ## Testing without Claude (local only mode)
 
@@ -151,7 +152,8 @@ as an executable file.
 - **Background screen.** While it's on, the developer setting "Force activities to be resizable" is on too (restored on stop). Some apps refuse to run on a second screen or look odd at 720×1600. It is captured through the accessibility service, so it doesn't work if that service can't start.
 - **`get_ui_tree` uses `uiautomator dump`.** It takes 1–3 s, fails while the screen animates, and shows little for games and canvas UIs. A later milestone replaces it with an AccessibilityService.
 - **Screenshots of FLAG_SECURE apps come back black.** The tool says so.
-- **Long tasks.** Each screenshot costs Claude context. A full chess game may not fit in one Claude turn: a reason to read the move list as text where the app exposes it.
+- **Long tasks.** Each screenshot costs Claude context: a chess game with a full screenshot per move took about 40 images. Use `region` to send just the board, and read text with `get_ui_tree` where the app exposes it.
+- **`wait_for_screen_change` can still miss a very fast reply.** It compares against the screen 0.4 s after Claude's last action; a change that lands before that is part of the picture it compares against.
 - **Tailscale Funnel was less reliable than Cloudflare in testing.** Even with the Tailscale app off, about 1 in 3
   calls failed with Bad Gateway before reaching the phone (on one Wi-Fi network). Cloudflare passed every call on the same
   network. Not yet diagnosed; it may depend on the network.
@@ -166,6 +168,7 @@ app/src/main/java/dev/phonemcp/
   mcp/Security.kt       secret generation and matching, app block list
   device/RootShell.kt   persistent su shell
   device/PhoneDevice.kt screenshots, UI tree, input, apps, device state
+  device/Frames.kt      change detection for wait_for_screen_change (unit tested)
   device/PhoneTools.kt  the MCP tools, their descriptions, and the per-call checks (block list, app access, approvals)
   a11y/                 read-only accessibility service: fast UI tree and screenshots on any display, wait for text
   display/              background screen (simulated secondary display through root)

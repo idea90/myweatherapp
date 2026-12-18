@@ -19,10 +19,10 @@ import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
-class Screenshot(val jpegBase64: String, val width: Int, val height: Int, val fullWidth: Int, val fullHeight: Int, val looksBlack: Boolean)
+/** [area] is the part of the screen in the image, in screen pixels, when a region was asked for. */
+class Screenshot(val jpegBase64: String, val width: Int, val height: Int, val fullWidth: Int, val fullHeight: Int, val looksBlack: Boolean, val area: Area? = null)
 
 class UiNode(val id: Int, val label: String, val cls: String, val clickable: Boolean, val left: Int, val top: Int, val right: Int, val bottom: Int) {
     val cx get() = (left + right) / 2
@@ -47,8 +47,14 @@ class PhoneDevice(private val context: Context) {
 
     // ---------- Screen ----------
 
-    suspend fun screenshot(scale: Float, quality: Int, display: Int = 0): Screenshot = withContext(Dispatchers.IO) {
-        val bmp = capture(display)
+    /**
+     * Screenshot at [scale]. With [crop] (screen pixels) only that part is returned, and the tool
+     * coordinates of the screen stay as they were, so taps still use the last full screenshot's pixels.
+     */
+    suspend fun screenshot(scale: Float, quality: Int, display: Int = 0, crop: Area? = null): Screenshot = withContext(Dispatchers.IO) {
+        val full = capture(display)
+        val area = crop?.let { Frames.clamp(it, full.width, full.height) ?: throw IllegalArgumentException("region is outside the screen") }
+        val bmp = if (area == null) full else Bitmap.createBitmap(full, area.left, area.top, area.width, area.height)
         val s = scale.coerceIn(0.1f, 1f)
         val w = (bmp.width * s).roundToInt().coerceAtLeast(1)
         val h = (bmp.height * s).roundToInt().coerceAtLeast(1)
@@ -56,22 +62,30 @@ class PhoneDevice(private val context: Context) {
         val black = isMostlyBlack(scaled)
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 95), out)
-        scales[display] = s
-        val result = Screenshot(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), w, h, bmp.width, bmp.height, black)
+        if (area == null) scales[display] = s
+        val result = Screenshot(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), w, h, full.width, full.height, black, area)
         if (scaled !== bmp) scaled.recycle()
-        bmp.recycle()
+        if (bmp !== full) bmp.recycle()
+        full.recycle()
         result
     }
 
-    /** Small grayscale thumbnail for change detection. */
-    suspend fun thumbnail(display: Int = 0): IntArray = withContext(Dispatchers.IO) {
+    /** Small grey copy of the screen for change detection (see [Frames]). */
+    suspend fun frame(display: Int = 0): Frame = withContext(Dispatchers.IO) {
         val bmp = capture(display)
-        val small = Bitmap.createScaledBitmap(bmp, 48, (48f * bmp.height / bmp.width).roundToInt().coerceAtLeast(1), true)
-        val px = IntArray(small.width * small.height)
-        small.getPixels(px, 0, small.width, 0, 0, small.width, small.height)
+        val w = Frames.WIDTH
+        val h = (w.toFloat() * bmp.height / bmp.width).roundToInt().coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(bmp, w, h, true)
+        val px = IntArray(w * h)
+        small.getPixels(px, 0, w, 0, 0, w, h)
+        val fw = bmp.width; val fh = bmp.height
         small.recycle(); bmp.recycle()
-        IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 0xff) * 3 + (c shr 8 and 0xff) * 6 + (c and 0xff)) / 10 }
+        for (i in px.indices) { val c = px[i]; px[i] = ((c shr 16 and 0xff) * 3 + (c shr 8 and 0xff) * 6 + (c and 0xff)) / 10 }
+        Frame(px, w, h, fw, fh)
     }
+
+    /** Screen pixels at the edges of the main screen covered by the orange border (with some room for its glow). */
+    fun borderEdgePx(): Int = (24 * context.resources.displayMetrics.density).roundToInt()
 
     private suspend fun capture(display: Int): Bitmap {
         // screencap only sees physical displays; the background screen is captured by the accessibility service.
@@ -256,16 +270,6 @@ class PhoneDevice(private val context: Context) {
             appendLine("orientation: $rotation")
             appendLine("battery: ${bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%${if (bm.isCharging) " (charging)" else ""}")
             append("coordinate_scale: ${coordScale(0)} (tool coordinates are pixels in the latest screenshot)")
-        }
-    }
-
-    companion object {
-        /** Mean absolute difference between two thumbnails, 0..255. */
-        fun diff(a: IntArray, b: IntArray): Double {
-            if (a.size != b.size) return 255.0
-            var sum = 0L
-            for (i in a.indices) sum += abs(a[i] - b[i])
-            return sum.toDouble() / a.size
         }
     }
 }
