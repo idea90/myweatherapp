@@ -45,7 +45,7 @@ object AppState : ToolSettings {
     override val paused get() = _ui.value.paused
     override val autoPaused get() = _ui.value.autoPaused
     override val takenOver get() = _ui.value.takeover
-    override var screenshotScale: Float = 0.5f
+    override var screenshotScale: Float = 0.4f
     override var screenshotQuality: Int = 60
     @Volatile override var notificationsAllowed: Boolean = true
     /** Set by the service on start: the secret and any tunnel token. */
@@ -97,7 +97,7 @@ class Prefs(context: Context) {
         set(v) = p.edit().putInt("idle_minutes", v).apply()
 
     var screenshotScale: Float
-        get() = p.getFloat("shot_scale", 0.5f)
+        get() = p.getFloat("shot_scale", 0.4f)
         set(v) = p.edit().putFloat("shot_scale", v).apply()
 
     var notificationsAllowed: Boolean
@@ -123,6 +123,16 @@ class Prefs(context: Context) {
     var thumbnails: Boolean
         get() = p.getBoolean("thumbnails", true)
         set(v) = p.edit().putBoolean("thumbnails", v).apply()
+
+    /** The label in the status bar saying what Claude is doing. */
+    var statusLabel: Boolean
+        get() = p.getBoolean("status_label", true)
+        set(v) = p.edit().putBoolean("status_label", v).apply()
+
+    /** Claude's cursor: a pointer on taps, a hand on drags. */
+    var cursor: Boolean
+        get() = p.getBoolean("cursor", true)
+        set(v) = p.edit().putBoolean("cursor", v).apply()
 
     /** The orange frame around the screen while Claude uses it. */
     var borderEnabled: Boolean

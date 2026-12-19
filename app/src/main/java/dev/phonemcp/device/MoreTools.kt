@@ -295,14 +295,17 @@ internal fun PhoneTools.readLogcat(): Tool = tool("read_logcat", "Read system lo
     val query = args.str("query")?.takeIf { it.isNotBlank() }
     var pidArg = ""
     if (pkg != null) {
-        guard.reasonBlocked(pkg)?.let { return@tool ToolResult.error(it) }
+        if (guard.reasonBlocked(pkg) != null) return@tool ToolResult.error("$pkg is on Phone MCP's block list, so its log lines can't be read on their own.")
         if (policy.mode(pkg) == AppMode.BLOCK) return@tool ToolResult.error("The user doesn't let Claude use ${device.appLabel(pkg)}.")
         val pid = Shell.exec("pidof ${Shell.quote(pkg)}").output.trim().split(Regex("\\s+")).firstOrNull()?.toIntOrNull()
             ?: return@tool ToolResult.error("$pkg isn't running, so it has no log lines to show.")
         pidArg = " --pid=$pid"
     }
-    val fetch = if (query != null) 3000 else lines
-    val r = Shell.exec("logcat -d -v time -t $fetch$pidArg '*:$level'", timeoutMs = 20_000)
+    // With a text filter, read far back so a rare line (an error from earlier) is still found. Crashes are in their own buffer.
+    // The filtering happens on the phone, so only matching lines come back.
+    val base = "logcat -d -b main,system,crash -v time$pidArg '*:$level'"
+    val cmd = if (query != null) "$base | grep -i -F -e ${Shell.quote(query)} | tail -n $lines" else "$base | tail -n ${lines + 5}"
+    val r = Shell.exec(cmd, timeoutMs = 25_000)
     var out = r.output.lines().filter { it.isNotBlank() && !it.startsWith("--------- beginning of") }
     if (query != null) out = out.filter { it.contains(query, ignoreCase = true) }
     out = out.takeLast(lines)

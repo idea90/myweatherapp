@@ -245,6 +245,14 @@ private fun HomeScreen(onOpen: (String) -> Unit) {
         ListRow("Orange border", "Outline the screen while Claude is using it") {
             PlainSwitch(border, { on -> border = on; prefs.borderEnabled = on; ControlBorder.enabled = on })
         }
+        var label by remember { mutableStateOf(prefs.statusLabel) }
+        ListRow("What Claude is doing", "A small label in the status bar: tapping, typing, thinking") {
+            PlainSwitch(label, { on -> label = on; prefs.statusLabel = on; ControlBorder.statusEnabled = on })
+        }
+        var cursor by remember { mutableStateOf(prefs.cursor) }
+        ListRow("Claude's cursor", "A pointer where Claude taps, a hand when it drags") {
+            PlainSwitch(cursor, { on -> cursor = on; prefs.cursor = on; ControlBorder.cursorEnabled = on })
+        }
         var keepOn by remember { mutableStateOf(prefs.keepScreenOn) }
         ListRow("Keep screen on", "While Claude is working, until 2 min after its last action") {
             PlainSwitch(keepOn, { on -> keepOn = on; prefs.keepScreenOn = on })

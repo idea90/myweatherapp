@@ -321,6 +321,8 @@ class McpService : Service() {
         if (prefs.notificationsAllowed && !Notifications.ensureAccess(this))
             AppState.addTunnelLog("Phone MCP: notification access didn't connect.")
         ControlBorder.enabled = prefs.borderEnabled
+        ControlBorder.statusEnabled = prefs.statusLabel
+        ControlBorder.cursorEnabled = prefs.cursor
         ControlBorder.attach(this)
     }
 

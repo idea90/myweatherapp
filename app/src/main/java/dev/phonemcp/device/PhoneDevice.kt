@@ -101,6 +101,11 @@ class PhoneDevice(private val context: Context) {
             if (!A11y.connected) throw IllegalStateException("The background screen needs Phone MCP's accessibility service, which isn't running.")
             return A11y.screenshot(display)
         }
+        // Claude's cursor is drawn over the screen for a moment after each tap; keep it out of captures.
+        if (dev.phonemcp.border.ControlBorder.cursorVisible) {
+            dev.phonemcp.border.ControlBorder.clearCursor()
+            kotlinx.coroutines.delay(80)
+        }
         val png = Shell.readBytes("screencap -p")
         if (png.isEmpty()) throw IllegalStateException("screencap failed (no image)")
         return BitmapFactory.decodeByteArray(png, 0, png.size) ?: throw IllegalStateException("could not decode screenshot")
