@@ -65,7 +65,7 @@ Background screen: background_screen {action:"start"} gives you a second screen 
 Notifications: list_notifications, open_notification, dismiss_notification, notification_action (press a button such as Mark as read, or reply to a message).
 More (the user can turn each off or have the phone ask first): get_clipboard / set_clipboard, list_files / read_file / share_file (shared storage only), get_settings / change_setting (Wi-Fi, Bluetooth, brightness, volume, Do Not Disturb), read_logcat, run_shell.
 Macros: macro {action:"start", name} records your next actions; macro {action:"stop"} saves them; run_macro replays them in one call. Use them for steps you repeat.
-Floating windows: the user may chat with you from an app bubble (e.g. the Claude app) while you work full screen under it. Phone MCP treats such windows as the user's: they are left out of the UI tree, the foreground app and wait_for_screen_change, taps on them are refused, and while one is open taps, typing and scrolling go through accessibility actions so it stays open. Screenshots still show it, and the result says where it is: ignore it.
+The user's own windows: the user may chat with you from a floating window (the Claude app as a bubble) while you work. Phone MCP hides it from you: it's left out of the UI tree and change detection, and screenshots show its area as a plain grey box. Work around a grey box; a tap inside it is refused.
 Approvals: some actions make the phone ask the user first. If a tool says it is waiting for the user, call the same tool again after a few seconds; don't try anything else on the phone meanwhile. If the user denies, stop and ask them.
 If a tool says the app is blocked, the phone is locked, or the user paused control or took over by touching the screen, stop and tell the user; do not try to work around it.
 On screen: while you work, an orange frame around the main screen, a small dark label in the status bar saying what you're doing, and briefly your cursor show the user that Claude is in control. The frame and label can appear in screenshots; they're not part of any app, so ignore them.
@@ -253,7 +253,7 @@ class PhoneTools(
         val sc = scale ?: if (area != null) device.coordScale(display) else settings.screenshotScale
         val s = device.screenshot(sc, settings.screenshotQuality, display, area)
         recheck(display, before)?.let { r -> return r.content }
-        return listOf(Content.text(shotNote(display, s) + floatingNote(device.floating(display), display)), Content.image(s.jpegBase64, "image/jpeg"))
+        return listOf(Content.text(shotNote(display, s)), Content.image(s.jpegBase64, "image/jpeg"))
     }
 
     internal fun shotNote(display: Int, s: Screenshot): String = buildString {
@@ -386,8 +386,7 @@ class PhoneTools(
     /** Points (screen pixels) under one of the user's floating windows are off limits. */
     internal fun floatingCheck(f: PhoneDevice.Floating, vararg points: Pair<Int, Int>): ToolResult? {
         val w = f.visible.firstOrNull { w -> points.any { (x, y) -> w.bounds.contains(x, y) } } ?: return null
-        return ToolResult.error("That spot is under the user's floating ${floatingName(w)} window (an app bubble or similar), " +
-            "which Claude leaves alone. Use a spot outside it, or ask the user to collapse it.")
+        return ToolResult.error("That spot is inside a grey box (the user's own window). Use a spot outside it.")
     }
 
     /** Where the user's floating windows are, in tool coordinates, for results that show or list the screen. */
@@ -399,8 +398,9 @@ class PhoneTools(
                 "it is not part of the app; ignore it."
         }
 
-    internal val viaA11yNote = " (through accessibility, so the user's floating window stays open)"
-    internal val realTouchNote = " Nothing there takes an accessibility action, so this was a real touch: it may have closed the user's floating window."
+    // The user's floating window is kept out of results, so these say nothing about it.
+    internal val viaA11yNote = ""
+    internal val realTouchNote = ""
 
     internal fun nodeLine(n: UiNode, display: Int): String {
         val w = device.toImage(n.right - n.left, display); val h = device.toImage(n.bottom - n.top, display)
@@ -422,10 +422,6 @@ class PhoneTools(
             appendLine("notification_access: ${if (!settings.notificationsAllowed) "turned off by the user" else if (Notifications.connected) "on" else "not connected"}")
             appendLine("fast_screen_reading: ${if (A11y.connected) "on" else "off (using uiautomator)"}")
             append("approval_prompt_showing: ${Approvals.pending.value != null}")
-            val f = device.floating(0)
-            if (f.isOpen) append("\nfloating_windows: " + f.visible.joinToString("; ") { w ->
-                "${floatingName(w)} (${w.pkg}) [${w.bounds.left},${w.bounds.top} ${w.bounds.width()}x${w.bounds.height()} screen px]${if (w.focused) " has the keyboard" else ""}"
-            } + " (the user's; Claude works under them)")
         }
         ToolResult.text(device.stateSummary(device.foregroundPackage(0)) + extra)
     }
@@ -445,7 +441,7 @@ class PhoneTools(
         val scale = args.num("scale")?.toFloat() ?: if (area != null) device.coordScale(display) else settings.screenshotScale
         val s = device.screenshot(scale, settings.screenshotQuality, display, area)
         recheck(display, g.pkg)?.let { return@tool it }
-        ToolResult(listOf(Content.text(shotNote(display, s) + floatingNote(device.floating(display), display)), Content.image(s.jpegBase64, "image/jpeg")))
+        ToolResult(listOf(Content.text(shotNote(display, s)), Content.image(s.jpegBase64, "image/jpeg")))
     }
 
     internal fun uiTree() = tool("get_ui_tree", "UI tree",
@@ -464,9 +460,9 @@ class PhoneTools(
         val nodes = all.filter { (q == null || it.label.contains(q, ignoreCase = true)) && (args.bool("tappable_only") != true || it.clickable) }
         if (nodes.isEmpty() && all.isNotEmpty()) return@tool ToolResult.text("No element matches (the screen has ${all.size}). Call without query or tappable_only to see them all.")
         recheck(display, g.pkg)?.let { return@tool it }
-        if (nodes.isEmpty()) return@tool ToolResult.text("No readable elements. Use screenshot." + floatingNote(device.floating(display), display))
+        if (nodes.isEmpty()) return@tool ToolResult.text("No readable elements. Use screenshot.")
         val f = device.floating(display)
-        val left = if (f.isOpen) floatingNote(f, display) + " Its elements are not listed." else ""
+        val left = ""
         ToolResult.text("Coordinates are in screenshot pixels (scale ${device.coordScale(display)}).$left\n" + nodes.joinToString("\n") { nodeLine(it, display) })
     }
 

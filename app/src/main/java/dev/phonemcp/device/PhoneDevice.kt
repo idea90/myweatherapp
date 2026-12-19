@@ -48,7 +48,7 @@ class PhoneDevice(private val context: Context) {
      * coordinates of the screen stay as they were, so taps still use the last full screenshot's pixels.
      */
     suspend fun screenshot(scale: Float, quality: Int, display: Int = 0, crop: Area? = null): Screenshot = withContext(Dispatchers.IO) {
-        val full = capture(display)
+        val full = maskFloating(capture(display), display)
         val area = crop?.let { Frames.clamp(it, full.width, full.height) ?: throw IllegalArgumentException("region is outside the screen") }
         val bmp = if (area == null) full else Bitmap.createBitmap(full, area.left, area.top, area.width, area.height)
         val s = scale.coerceIn(0.1f, 1f)
@@ -109,6 +109,20 @@ class PhoneDevice(private val context: Context) {
         val png = Shell.readBytes("screencap -p")
         if (png.isEmpty()) throw IllegalStateException("screencap failed (no image)")
         return BitmapFactory.decodeByteArray(png, 0, png.size) ?: throw IllegalStateException("could not decode screenshot")
+    }
+
+    /**
+     * Paints the user's floating windows (the Claude app as a bubble, picture-in-picture) a plain grey, so
+     * Claude never sees them. Android can't capture the screen without one window, so this is a mask.
+     */
+    private suspend fun maskFloating(bmp: Bitmap, display: Int): Bitmap {
+        val windows = floating(display).visible
+        if (windows.isEmpty()) return bmp
+        val m = if (bmp.isMutable) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp.recycle() }
+        val c = android.graphics.Canvas(m)
+        val p = android.graphics.Paint().apply { color = 0xFF9E9E9E.toInt() }
+        for (w in windows) c.drawRect(android.graphics.Rect(w.bounds), p)
+        return m
     }
 
     private fun isMostlyBlack(b: Bitmap): Boolean {
