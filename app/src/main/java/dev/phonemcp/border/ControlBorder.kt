@@ -165,174 +165,63 @@ object ControlBorder {
         windowManager = null
     }
 
+    /**
+     * The overlay: frame, status label and cursor. Every animation runs on its own clock (frame callbacks
+     * and the system time), not on Android's animators, so it still moves when the phone's animation
+     * scale is turned down or off in developer options.
+     */
     @SuppressLint("ViewConstructor")
     private class BorderView(context: Context) : View(context) {
         private val d = resources.displayMetrics.density
         private val orange = 0xFFE8590C.toInt()
-        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = orange; strokeWidth = 5f * d }
-        // A soft band just inside the line, so it reads against both light and dark apps.
-        private val soft = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = orange; strokeWidth = 16f * d }
-        private val rect = RectF()
-        private var flash = 0f // 1 right after an action, decays to 0
-        /** Draw the orange frame (Claude used the main screen); false shows only the status pill. */
-        var borderOn = false
-            set(v) { field = v; invalidate() }
-        private var label: String? = null
-        private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6161514.toInt() }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = orange }
-        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 12f * d }
-        private val pill = RectF()
-
-        fun setLabel(text: String?) { label = text; invalidate() }
-
-        // ---------- Moving glow ----------
-        /** Between calls: the frame turns violet and breathes slowly; while acting, an orange glow runs around it. */
-        var thinking = false
-            set(v) { field = v; invalidate() }
-        private val violet = 0xFF8B5CF6.toInt()
         private val amber = 0xFFFFB020.toInt()
         private val pink = 0xFFFF4F8B.toInt()
-        private var phase = 0f // turns of the glow around the frame
-        private var breath = 0f
+        private val violet = 0xFF8B5CF6.toInt()
+        private val blue = 0xFF4F7BFF.toInt()
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 8f * d }
+        // Soft bands inside the line, so the frame glows against both light and dark apps.
+        private val soft = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 26f * d }
+        private val haze = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 56f * d }
+        private val rect = RectF()
+        private val now get() = android.os.SystemClock.uptimeMillis()
+
+        /** Draw the frame (Claude used the main screen); false shows only the status label. */
+        var borderOn = false
+            set(v) { field = v; invalidate() }
+        /** Between calls: violet and blue, breathing slowly. While acting: a bright orange glow runs around. */
+        var thinking = false
+            set(v) { field = v; invalidate() }
+        private var flashAt = 0L
+        private var phase = 0f
         private var lastFrame = 0L
+
         private val shaderMatrix = android.graphics.Matrix()
         private var actingShader: android.graphics.Shader? = null
         private var thinkingShader: android.graphics.Shader? = null
-        private val ticker = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1_000
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = android.view.animation.LinearInterpolator()
-            addUpdateListener {
-                val now = System.nanoTime()
-                val dt = if (lastFrame == 0L) 0f else (now - lastFrame) / 1e9f
-                lastFrame = now
-                phase = (phase + dt / (if (thinking) 5f else 1.8f)) % 1f
-                breath = (breath + dt / 1.6f) % 1f
-                if (borderOn) invalidate()
-            }
-        }
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            super.onSizeChanged(w, h, oldw, oldh)
-            val cx = w / 2f; val cy = h / 2f
-            actingShader = android.graphics.SweepGradient(cx, cy,
-                intArrayOf(orange, amber, pink, orange, orange), floatArrayOf(0f, 0.12f, 0.24f, 0.4f, 1f))
-            thinkingShader = android.graphics.SweepGradient(cx, cy,
-                intArrayOf(violet, pink, orange, violet, violet), floatArrayOf(0f, 0.2f, 0.35f, 0.55f, 1f))
-        }
-
-        override fun onAttachedToWindow() { super.onAttachedToWindow(); lastFrame = 0L; ticker.start() }
-        override fun onDetachedFromWindow() { ticker.cancel(); super.onDetachedFromWindow() }
-
-        // ---------- Claude's cursor ----------
-        private val NONE = 0; private val POINTER = 1; private val OPEN = 2; private val CLOSED = 3
-        private var mode = NONE
-        private var cx = -1f
-        private var cy = -1f
-        private var ring = -1f
-        private var anim: android.animation.Animator? = null
-        private val arrowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.FILL }
-        private val arrowLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF161514.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f * d; strokeJoin = Paint.Join.ROUND }
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = orange; style = Paint.Style.STROKE; strokeWidth = 3f * d }
-        private val handPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 30f * d; textAlign = Paint.Align.CENTER }
-        private val arrow = android.graphics.Path().apply {
-            val k = 1.3f * d
-            moveTo(0f, 0f); lineTo(0f, 17f * k); lineTo(4.5f * k, 13f * k); lineTo(7.5f * k, 20f * k)
-            lineTo(10f * k, 19f * k); lineTo(7f * k, 12.5f * k); lineTo(13f * k, 12.5f * k); close()
-        }
-
-        private fun moveAnim(x: Float, y: Float, ms: Long): ValueAnimator {
-            val sx = if (cx < 0) x + 80f * d else cx
-            val sy = if (cy < 0) y + 120f * d else cy
-            return ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = ms
-                addUpdateListener { val t = it.animatedValue as Float; cx = sx + (x - sx) * t; cy = sy + (y - sy) * t; invalidate() }
-            }
-        }
-
-        private fun step(ms: Long, onStart: () -> Unit = {}, update: (Float) -> Unit = {}): ValueAnimator =
-            ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = ms
-                addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationStart(a: android.animation.Animator) { onStart(); invalidate() }
-                })
-                addUpdateListener { update(it.animatedValue as Float); invalidate() }
-            }
-
-        private fun play(vararg parts: android.animation.Animator) {
-            anim?.cancel()
-            val set = android.animation.AnimatorSet().apply { playSequentially(*parts) }
-            set.addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: android.animation.Animator) { if (anim === set) { mode = NONE; ring = -1f; cursorGone(); invalidate() } }
-            })
-            anim = set
-            set.start()
-        }
-
-        fun tapAt(x: Float, y: Float) {
-            mode = POINTER; ring = -1f
-            play(moveAnim(x, y, 140), step(220, update = { ring = it }))
-        }
-
-        fun holdAt(x: Float, y: Float, ms: Long) {
-            mode = OPEN; ring = -1f
-            play(moveAnim(x, y, 140), step(ms.coerceIn(100, 5000), onStart = { mode = CLOSED }), step(120, onStart = { mode = OPEN }))
-        }
-
-        fun dragAlong(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) {
-            mode = OPEN; ring = -1f
-            play(moveAnim(x1, y1, 140), step(80, onStart = { mode = CLOSED }),
-                step(ms.coerceIn(50, 5000), update = { t -> cx = x1 + (x2 - x1) * t; cy = y1 + (y2 - y1) * t }),
-                step(120, onStart = { mode = OPEN }))
-        }
-
-        fun clearCursor() {
-            anim?.cancel(); anim = null
-            mode = NONE; ring = -1f
-            cursorGone()
-            invalidate()
-        }
-
-        private fun drawCursor(canvas: Canvas) {
-            if (mode == NONE || cx < 0) return
-            if (ring >= 0f) {
-                ringPaint.alpha = (255 * (1f - ring)).toInt()
-                canvas.drawCircle(cx, cy, (8f + 36f * ring) * d, ringPaint)
-                ringPaint.alpha = (160 * (1f - ring)).toInt()
-                canvas.drawCircle(cx, cy, (4f + 18f * ring) * d, ringPaint)
-            }
-            when (mode) {
-                POINTER -> {
-                    canvas.save(); canvas.translate(cx, cy)
-                    canvas.drawPath(arrow, arrowFill); canvas.drawPath(arrow, arrowLine)
-                    canvas.restore()
-                }
-                OPEN, CLOSED -> {
-                    val glyph = if (mode == CLOSED) "\u270A" else "\u270B"
-                    canvas.drawText(glyph, cx, cy - (handPaint.descent() + handPaint.ascent()) / 2, handPaint)
-                }
-            }
-        }
-
-        fun show() {
-            animate().cancel()
-            animate().alpha(1f).setDuration(250).start()
-        }
-
-        private val decay = ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = 700
-            addUpdateListener { flash = it.animatedValue as Float; invalidate() }
-        }
 
         init {
             alpha = 0f
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
 
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            val cx = w / 2f; val cy = h / 2f
+            actingShader = android.graphics.SweepGradient(cx, cy,
+                intArrayOf(orange, amber, 0xFFFFF1C2.toInt(), pink, orange, orange), floatArrayOf(0f, 0.08f, 0.14f, 0.22f, 0.36f, 1f))
+            thinkingShader = android.graphics.SweepGradient(cx, cy,
+                intArrayOf(violet, blue, 0xFFE9D5FF.toInt(), pink, violet, violet), floatArrayOf(0f, 0.15f, 0.25f, 0.38f, 0.6f, 1f))
+        }
+
         fun wake(acting: Boolean) {
-            if (acting) decay.start()
+            if (acting) flashAt = now
+            show()
+        }
+
+        fun show() {
             animate().cancel()
-            animate().alpha(1f).setDuration(250).start()
+            if (alpha < 1f) animate().alpha(1f).setDuration(200).start()
+            invalidate()
         }
 
         fun fadeOut(done: () -> Unit) {
@@ -340,31 +229,153 @@ object ControlBorder {
             animate().alpha(0f).setDuration(400).withEndAction { borderOn = false; label = null; done() }.start()
         }
 
-        fun stop() { decay.cancel(); animate().cancel(); clearCursor() }
+        fun stop() { animate().cancel(); clearCursor() }
 
+        // ---------- status label ----------
+        private var label: String? = null
+        private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6161514.toInt() }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 12f * d }
+        private val pill = RectF()
+
+        fun setLabel(text: String?) { label = text; invalidate() }
+
+        // ---------- cursor ----------
+        private enum class Mode { POINTER, OPEN, CLOSED }
+        private class Frame(val x: Float, val y: Float, val mode: Mode, val ring: Float)
+        /** Where the cursor is [t] ms into its current move; null when the move is over. */
+        private var timeline: ((Long) -> Frame?)? = null
+        private var timelineStart = 0L
+        private var cx = -1f
+        private var cy = -1f
+        private val arrowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.FILL }
+        private val arrowLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF161514.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.6f * d; strokeJoin = Paint.Join.ROUND }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = orange; style = Paint.Style.STROKE; strokeWidth = 3f * d }
+        private val handPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 34f * d; textAlign = Paint.Align.CENTER }
+        private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55000000; style = Paint.Style.FILL }
+        private val arrow = android.graphics.Path().apply {
+            val k = 1.5f * d
+            moveTo(0f, 0f); lineTo(0f, 17f * k); lineTo(4.5f * k, 13f * k); lineTo(7.5f * k, 20f * k)
+            lineTo(10f * k, 19f * k); lineTo(7f * k, 12.5f * k); lineTo(13f * k, 12.5f * k); close()
+        }
+
+        private fun ease(t: Float) = 1f - (1f - t) * (1f - t)
+
+        private fun start(f: (Long) -> Frame?) {
+            timeline = f
+            timelineStart = now
+            invalidate()
+        }
+
+        /** From where the cursor was (or just below and right of the target, the first time). */
+        private fun from(x: Float, y: Float): Pair<Float, Float> = if (cx < 0) (x + 80f * d) to (y + 120f * d) else cx to cy
+
+        fun tapAt(x: Float, y: Float) {
+            val (sx, sy) = from(x, y)
+            val move = 160L; val ripple = 360L
+            start { t ->
+                when {
+                    t < move -> { val e = ease(t / move.toFloat()); Frame(sx + (x - sx) * e, sy + (y - sy) * e, Mode.POINTER, -1f) }
+                    t < move + ripple -> Frame(x, y, Mode.POINTER, (t - move) / ripple.toFloat())
+                    t < move + ripple + 250 -> Frame(x, y, Mode.POINTER, -1f)
+                    else -> null
+                }
+            }
+        }
+
+        fun holdAt(x: Float, y: Float, ms: Long) {
+            val (sx, sy) = from(x, y)
+            val move = 160L; val hold = ms.coerceIn(100, 5000)
+            start { t ->
+                when {
+                    t < move -> { val e = ease(t / move.toFloat()); Frame(sx + (x - sx) * e, sy + (y - sy) * e, Mode.OPEN, -1f) }
+                    t < move + hold -> Frame(x, y, Mode.CLOSED, ((t - move) % 600) / 600f)
+                    t < move + hold + 300 -> Frame(x, y, Mode.OPEN, -1f)
+                    else -> null
+                }
+            }
+        }
+
+        fun dragAlong(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) {
+            val (sx, sy) = from(x1, y1)
+            val move = 160L; val grab = 90L; val drag = ms.coerceIn(50, 5000)
+            start { t ->
+                when {
+                    t < move -> { val e = ease(t / move.toFloat()); Frame(sx + (x1 - sx) * e, sy + (y1 - sy) * e, Mode.OPEN, -1f) }
+                    t < move + grab -> Frame(x1, y1, Mode.CLOSED, -1f)
+                    t < move + grab + drag -> { val e = (t - move - grab) / drag.toFloat(); Frame(x1 + (x2 - x1) * e, y1 + (y2 - y1) * e, Mode.CLOSED, -1f) }
+                    t < move + grab + drag + 300 -> Frame(x2, y2, Mode.OPEN, -1f)
+                    else -> null
+                }
+            }
+        }
+
+        fun clearCursor() {
+            timeline = null
+            cursorGone()
+            invalidate()
+        }
+
+        private fun drawCursor(canvas: Canvas): Boolean {
+            val tl = timeline ?: return false
+            val f = tl(now - timelineStart)
+            if (f == null) { timeline = null; cursorGone(); return false }
+            cx = f.x; cy = f.y
+            if (f.ring >= 0f) {
+                ringPaint.alpha = (255 * (1f - f.ring)).toInt()
+                canvas.drawCircle(cx, cy, (10f + 40f * f.ring) * d, ringPaint)
+                ringPaint.alpha = (170 * (1f - f.ring)).toInt()
+                canvas.drawCircle(cx, cy, (5f + 20f * f.ring) * d, ringPaint)
+            }
+            when (f.mode) {
+                Mode.POINTER -> {
+                    canvas.save(); canvas.translate(cx + 2f * d, cy + 3f * d); canvas.drawPath(arrow, shadow); canvas.restore()
+                    canvas.save(); canvas.translate(cx, cy)
+                    canvas.drawPath(arrow, arrowFill); canvas.drawPath(arrow, arrowLine)
+                    canvas.restore()
+                }
+                Mode.OPEN, Mode.CLOSED -> {
+                    val glyph = if (f.mode == Mode.CLOSED) "\u270A" else "\u270B"
+                    canvas.drawText(glyph, cx, cy - (handPaint.descent() + handPaint.ascent()) / 2, handPaint)
+                }
+            }
+            return true
+        }
+
+        // ---------- drawing ----------
         override fun onDraw(canvas: Canvas) {
-            // Follow the screen's own rounded corners where Android reports them.
-            val corner = rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: (36f * d)
-            val inset = line.strokeWidth / 2f
-            rect.set(inset, inset, width - inset, height - inset)
-            val r = (corner - inset).coerceAtLeast(0f)
+            val t = now
+            val dt = if (lastFrame == 0L) 0f else ((t - lastFrame).coerceAtMost(100)) / 1000f
+            lastFrame = t
+            phase = (phase + dt / (if (thinking) 4f else 1.4f)) % 1f
+            var animating = false
             if (borderOn) {
+                // Follow the screen's own rounded corners where Android reports them.
+                val corner = rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: (36f * d)
+                val inset = line.strokeWidth / 2f
+                rect.set(inset, inset, width - inset, height - inset)
+                val r = (corner - inset).coerceAtLeast(0f)
                 val shader = if (thinking) thinkingShader else actingShader
                 shaderMatrix.setRotate(phase * 360f, width / 2f, height / 2f)
                 shader?.setLocalMatrix(shaderMatrix)
-                line.shader = shader; soft.shader = shader
-                // Thinking breathes slowly; acting is bright, with a flash on each action.
-                val pulse = if (thinking) 0.55f + 0.45f * (0.5f - 0.5f * kotlin.math.cos(breath * 2 * Math.PI.toFloat())) else 1f
-                soft.alpha = (255 * pulse * (0.18f + 0.22f * flash)).toInt()
+                line.shader = shader; soft.shader = shader; haze.shader = shader
+                val flash = (1f - (t - flashAt) / 700f).coerceIn(0f, 1f)
+                // Thinking breathes slowly between dim and bright; acting stays bright and flashes on each action.
+                val pulse = if (thinking) 0.35f + 0.65f * (0.5f - 0.5f * kotlin.math.cos(t / 1800f * 2f * Math.PI.toFloat())) else 1f
+                haze.alpha = (255 * pulse * (0.12f + 0.18f * flash)).toInt()
+                canvas.drawRoundRect(rect, r, r, haze)
+                soft.alpha = (255 * pulse * (0.38f + 0.3f * flash)).toInt()
                 canvas.drawRoundRect(rect, r, r, soft)
-                line.alpha = (255 * pulse * (0.85f + 0.15f * flash)).toInt()
+                line.alpha = (255 * pulse.coerceAtLeast(0.6f)).toInt()
                 canvas.drawRoundRect(rect, r, r, line)
+                animating = true
             }
             label?.let { drawPill(canvas, it) }
-            drawCursor(canvas)
+            if (drawCursor(canvas)) animating = true
+            if (animating) postInvalidateOnAnimation() else lastFrame = 0L
         }
 
-        /** The status pill, in the status bar to the right of the camera cutout, where it hides no app content. */
+        /** The status label, in the status bar to the right of the camera cutout, where it hides no app content. */
         private fun drawPill(canvas: Canvas, text: String) {
             val insets = rootWindowInsets
             val barH = insets?.getInsets(android.view.WindowInsets.Type.statusBars())?.top?.takeIf { it > 0 } ?: (28f * d).toInt()
@@ -380,6 +391,7 @@ object ControlBorder {
             val top = (barH - h) / 2f
             pill.set(left, top, left + w, top + h)
             canvas.drawRoundRect(pill, h / 2, h / 2, pillPaint)
+            dotPaint.color = if (thinking) violet else orange
             canvas.drawCircle(left + pad + dot, top + h / 2, dot, dotPaint)
             val baseline = top + h / 2 - (textPaint.descent() + textPaint.ascent()) / 2
             canvas.drawText(shown, left + pad + dot * 4, baseline, textPaint)
