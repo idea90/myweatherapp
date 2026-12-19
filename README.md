@@ -3,7 +3,7 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.8.3. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.8.4. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
 orange border) passed a first test on the phone; approval prompts and floating windows (0.6.0) are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
 0.7.0 (Shizuku, takeover detection, notification buttons and replies, clipboard, files, shell, logcat, settings, macros,
@@ -181,6 +181,12 @@ tools/build-tsfunnel.sh             # builds app/src/main/jniLibs/arm64-v8a/libt
 ./gradlew testDebugUnitTest assembleRelease
 # APK: app/build/outputs/apk/release/app-release.apk
 ```
+
+Release builds are shrunk with R8 (unused Compose and Material code and resources removed; nothing renamed, see
+`app/proguard-rules.pro`). The two Go helpers are most of what's left: cloudflared and the Tailscale Funnel helper.
+The CI's APK job makes two APKs: the full one, and a smaller `-no-tailscale` one for people who only use Cloudflare
+(choosing Tailscale Funnel there says the helper is missing). Without the release key, CI signs with its own throwaway
+debug key (`-test-key` in the name).
 
 ### Signing key
 

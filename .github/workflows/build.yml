@@ -21,7 +21,7 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       # The Go tunnel binaries aren't committed and aren't needed to compile or test.
       - name: Unit tests and debug build
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
       - name: Test report on failure
         if: failure()
         run: find app/build -name '*.xml' -path '*test-results*' -exec grep -l '<failure' {} \; -exec cat {} \; || true
@@ -29,7 +29,7 @@ jobs:
   # An installable APK with the tunnel binaries. Runs when started by hand (Actions tab, Run workflow)
   # or for a v* tag. Signed with the release key when its secrets are set (KEYSTORE_BASE64,
   # KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD), so it installs over earlier releases; otherwise it is
-  # a debug build signed with a throwaway key, which only installs after uninstalling the app.
+  # signed with the runner's throwaway debug key, which only installs after uninstalling the app.
   apk:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -70,14 +70,17 @@ jobs:
           fi
       - name: Build APK
         run: |
-          if [ "${{ steps.key.outputs.signed }}" = "true" ]; then
-            ./gradlew --no-daemon assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk "PhoneMCP-$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2).apk"
-          else
-            ./gradlew --no-daemon assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk "PhoneMCP-$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)-debug.apk"
-          fi
+          v=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          suffix=""
+          [ "${{ steps.key.outputs.signed }}" = "true" ] || suffix="-test-key"
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "PhoneMCP-$v$suffix.apk"
+          # A smaller one without the Tailscale Funnel helper, for people who use Cloudflare.
+          rm app/src/main/jniLibs/arm64-v8a/libtsfunnel.so
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "PhoneMCP-$v-no-tailscale$suffix.apk"
           rm -rf keystore
+          ls -l PhoneMCP-*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: PhoneMCP-apk

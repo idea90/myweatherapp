@@ -22,8 +22,8 @@ android {
         applicationId = "dev.phonemcp"
         minSdk = 31
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.8.3"
+        versionCode = 24
+        versionName = "0.8.4"
         // cloudflared is built for arm64 only (Pixel 9).
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -41,9 +41,14 @@ android {
 
     buildTypes {
         release {
-            // Off: the APK is almost all the two Go binaries, and shrinking risks breaking Ktor at runtime.
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release")
+            // R8 removes unused code (Compose and Material are big) and resources; the app's own classes, Ktor and
+            // Shizuku are kept whole and nothing is renamed (proguard-rules.pro), so reflection and the Shizuku
+            // service keep working.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Without the private release key (keystore/), sign with the debug key so the APK still installs.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
