@@ -124,6 +124,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("thumbnails", true)
         set(v) = p.edit().putBoolean("thumbnails", v).apply()
 
+    /** Open the Claude app as a floating window when the server starts. */
+    var openClaudeOnStart: Boolean
+        get() = p.getBoolean("open_claude", true)
+        set(v) = p.edit().putBoolean("open_claude", v).apply()
+
     /** The label in the status bar saying what Claude is doing. */
     var statusLabel: Boolean
         get() = p.getBoolean("status_label", true)

@@ -245,6 +245,10 @@ private fun HomeScreen(onOpen: (String) -> Unit) {
         ListRow("Orange border", "Outline the screen while Claude is using it") {
             PlainSwitch(border, { on -> border = on; prefs.borderEnabled = on; ControlBorder.enabled = on })
         }
+        var openClaude by remember { mutableStateOf(prefs.openClaudeOnStart) }
+        ListRow("Open Claude beside its work", "On start, open the Claude app as a floating window (needs freeform windows; otherwise use Bubble from its icon)") {
+            PlainSwitch(openClaude, { on -> openClaude = on; prefs.openClaudeOnStart = on })
+        }
         var label by remember { mutableStateOf(prefs.statusLabel) }
         ListRow("What Claude is doing", "A small label in the status bar: tapping, typing, thinking") {
             PlainSwitch(label, { on -> label = on; prefs.statusLabel = on; ControlBorder.statusEnabled = on })

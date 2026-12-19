@@ -280,6 +280,22 @@ class PhoneDevice(private val context: Context) {
 
     @Volatile private var floatingCache: Pair<Long, Floating>? = null
 
+    /** Forget the cached floating windows (a window may be opening or closing). */
+    fun refreshFloating() { floatingCache = null }
+
+    /**
+     * The app in front, read once more after a short wait when it isn't [expected]: while the user opens
+     * or closes a floating window (the Claude app as a bubble), Android briefly reports that app as the
+     * one in front, before its task shows as floating.
+     */
+    suspend fun settledForeground(display: Int, expected: String?): String? {
+        val first = foregroundPackage(display)
+        if (first == expected || expected == null || display != 0) return first
+        kotlinx.coroutines.delay(700)
+        refreshFloating()
+        return foregroundPackage(display)
+    }
+
     suspend fun floating(display: Int = 0): Floating {
         if (display != 0 || !A11y.connected) return Floating.NONE
         floatingCache?.let { (at, f) -> if (System.currentTimeMillis() - at < 800) return f }

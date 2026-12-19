@@ -198,6 +198,7 @@ class McpService : Service() {
             idleWatch(prefs.idleMinutes)
             screenWatch()
             if (prefs.takeoverEnabled) startTakeover(device)
+            if (prefs.openClaudeOnStart) openClaudeFloating()
         }
     }
 
@@ -258,12 +259,37 @@ class McpService : Service() {
         }
     }
 
+    // ---------- The Claude app beside Claude's work ----------
+
+    /**
+     * Opens the Claude app in a floating window, so the user can chat while Claude works full screen
+     * under it. Android lets only the launcher turn an app into a bubble, so this uses a freeform window,
+     * which needs the phone's floating-window support (the developer option "Enable freeform windows").
+     * Without it, the tunnel log says how to open the bubble by hand.
+     */
+    private suspend fun openClaudeFloating() {
+        val pkg = "com.anthropic.claude"
+        val component = packageManager.getLaunchIntentForPackage(pkg)?.component ?: return
+        val freeform = Shell.exec("pm has-feature android.software.freeform_window_management").output.contains("true") ||
+            Shell.exec("settings get global enable_freeform_support").output.trim() == "1"
+        if (!freeform) {
+            AppState.addTunnelLog("Phone MCP: to chat beside Claude's work, long-press the Claude app's icon and pick Bubble. " +
+                "(Opening it floating by itself needs the developer option \"Enable freeform windows\".)")
+            return
+        }
+        val r = Shell.exec("am start --windowingMode 5 -n ${Shell.quote(component.flattenToString())}")
+        if (!r.ok) AppState.addTunnelLog("Phone MCP: couldn't open the Claude app as a floating window: ${r.output.take(200)}")
+    }
+
     // ---------- Takeover ----------
 
     private fun startTakeover(device: PhoneDevice) {
         takeoverWatcher = TakeoverWatcher(this, scope,
             isPaused = { AppState.paused },
-            isOnFloatingWindow = { x, y -> device.floating(0).visible.any { it.bounds.contains(x, y) } },
+            // The user's floating windows, and system UI such as a collapsed bubble's icon or the status bar.
+            isOnFloatingWindow = { x, y ->
+                A11y.systemWindowAt(0, x, y) || run { device.refreshFloating(); device.floating(0).visible.any { it.bounds.contains(x, y) } }
+            },
             onTakeover = {
                 AppState.update { it.copy(paused = true, autoPaused = false, takeover = true) }
                 ControlBorder.hide()

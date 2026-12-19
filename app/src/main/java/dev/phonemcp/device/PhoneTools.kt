@@ -229,7 +229,8 @@ class PhoneTools(
         // An approval prompt is on the main screen: no input there until the user has answered it.
         if (acting && display == 0 && Approvals.pending.value != null)
             return Checked(ToolResult.error("An approval prompt is showing on the phone. Wait for the user to answer it; don't try to tap it."), null)
-        val pkg = device.foregroundPackage(display)
+        val pkg = device.settledForeground(display, lastForeground[display])
+        pkg?.let { lastForeground[display] = it }
         val error = pkg?.let { appAccess(it, display) }
         if (error == null && display == 0) mainUsed(acting)
         if (error == null && acting) rememberBefore(display, pkg)
@@ -237,9 +238,13 @@ class PhoneTools(
     }
 
     /** After reading the screen: if another app came to the front meanwhile, check it without prompting. */
+    /** The app last seen in front of each screen, so a window opening or closing mid-call can settle first. */
+    internal val lastForeground = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
     internal suspend fun recheck(display: Int, before: String?): ToolResult? {
-        val now = device.foregroundPackage(display) ?: return null
+        val now = device.settledForeground(display, before) ?: return null
         if (now == before) return null
+        lastForeground[display] = now
         return appAccess(now, display, interactive = false)
     }
 
@@ -726,7 +731,8 @@ class PhoneTools(
         val area = regionOf(args, display)
         val edge = if (display == 0) device.borderEdgePx() else 0
         // The user's floating window (e.g. a chat with Claude streaming into it) changes all the time: leave it out.
-        val holes = device.floating(display).visible.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
+        // Read again on every frame: the user may open or close their bubble while Claude waits.
+        var holes = device.floating(display).visible.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
         val deadline = System.currentTimeMillis() + timeoutMs
 
         val saved = baselines[display]?.takeIf { System.currentTimeMillis() - it.at < BASELINE_MAX_AGE_MS }
@@ -748,6 +754,11 @@ class PhoneTools(
             // Keep the border steady while Claude watches, so its fade-out doesn't count as a change.
             if (display == 0 && System.currentTimeMillis() - lastPulse > 5_000) { ControlBorder.pulse(acting = false); lastPulse = System.currentTimeMillis() }
             val cur = device.frame(display)
+            val nowHoles = device.floating(display).visible.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
+            if (nowHoles != holes) {
+                // A floating window opened, closed or moved: leave out both where it was and where it is.
+                holes = (holes + nowHoles).distinct()
+            }
             if (!changed) {
                 if (changed(base, cur) >= threshold) changed = true
             } else if (changed(prev, cur) < threshold / 4) {

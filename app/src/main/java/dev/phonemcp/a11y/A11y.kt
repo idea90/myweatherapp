@@ -69,6 +69,18 @@ object A11y {
     /** An app window on a display, top first in [appWindows]. */
     class AppWindow(val pkg: String?, val bounds: Rect, val focused: Boolean)
 
+    /**
+     * True when (x, y) on [displayId] is on a system window other than the keyboard: the status bar, the
+     * notification shade, or a collapsed bubble's icon. Touches there are the user's own business.
+     */
+    fun systemWindowAt(displayId: Int, x: Int, y: Int): Boolean {
+        val service = PhoneA11yService.instance ?: return false
+        val r = Rect()
+        return windowsFor(service, displayId).any { w ->
+            w.type == AccessibilityWindowInfo.TYPE_SYSTEM && run { w.getBoundsInScreen(r); r.contains(x, y) }
+        }
+    }
+
     fun appWindows(displayId: Int): List<AppWindow> {
         val service = requireService()
         return windowsFor(service, displayId)
