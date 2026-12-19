@@ -6,7 +6,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import dev.phonemcp.device.RootShell
+import dev.phonemcp.device.Shell
 import dev.phonemcp.device.UiNode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -30,7 +30,7 @@ object A11y {
     val connected: Boolean get() = PhoneA11yService.instance != null
 
     private suspend fun currentList(): List<String> {
-        val r = RootShell.exec("settings get secure $KEY")
+        val r = Shell.exec("settings get secure $KEY")
         val out = r.output.trim()
         if (!r.ok || out.isEmpty() || out == "null") return emptyList()
         return out.split(':').filter { it.isNotBlank() }
@@ -40,8 +40,8 @@ object A11y {
         if (connected) return true
         val list = currentList()
         val new = if (COMPONENT in list) list else list + COMPONENT
-        RootShell.exec("settings put secure $KEY ${RootShell.quote(new.joinToString(":"))}")
-        RootShell.exec("settings put secure accessibility_enabled 1")
+        Shell.exec("settings put secure $KEY ${Shell.quote(new.joinToString(":"))}")
+        Shell.exec("settings put secure accessibility_enabled 1")
         repeat(25) {
             if (connected) return true
             delay(200)
@@ -53,8 +53,8 @@ object A11y {
         val list = currentList()
         if (COMPONENT !in list) return
         val new = list - COMPONENT
-        if (new.isEmpty()) RootShell.exec("settings delete secure $KEY")
-        else RootShell.exec("settings put secure $KEY ${RootShell.quote(new.joinToString(":"))}")
+        if (new.isEmpty()) Shell.exec("settings delete secure $KEY")
+        else Shell.exec("settings put secure $KEY ${Shell.quote(new.joinToString(":"))}")
     }
 
     private fun requireService(): PhoneA11yService =

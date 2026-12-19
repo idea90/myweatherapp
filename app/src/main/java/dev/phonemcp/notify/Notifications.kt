@@ -3,13 +3,15 @@ package dev.phonemcp.notify
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.Intent
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import dev.phonemcp.device.RootShell
+import dev.phonemcp.device.Shell
 import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
 
@@ -21,8 +23,13 @@ data class NotifInfo(
     val text: String,
     val postedAt: Long,
     val ongoing: Boolean,
-    val actions: List<String>,
+    val actions: List<NotifAction>,
 )
+
+/** A button on a notification. [takesReply]: it has a text box (Reply on a message). */
+data class NotifAction(val title: String, val takesReply: Boolean)
+
+enum class ActionResult { DONE, NO_NOTIFICATION, NO_ACTION, NO_REPLY_FIELD, NEEDS_TEXT, FAILED }
 
 object Notifications {
     private const val OWN_PKG = "dev.phonemcp"
@@ -69,7 +76,9 @@ object Notifications {
             text = text,
             postedAt = sbn.postTime,
             ongoing = sbn.isOngoing || !sbn.isClearable,
-            actions = n.actions?.mapNotNull { it.title?.toString() } ?: emptyList(),
+            actions = n.actions?.map { a ->
+                NotifAction(a.title?.toString().orEmpty().ifEmpty { "(no label)" }, a.remoteInputs?.any { it.allowFreeFormInput } == true)
+            } ?: emptyList(),
         )
     }
 
@@ -132,6 +141,41 @@ object Notifications {
         }
     }
 
+    private fun backgroundStartOptions(): Bundle? = if (Build.VERSION.SDK_INT >= 34) {
+        @Suppress("DEPRECATION")
+        ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+            .toBundle()
+    } else null
+
+    /**
+     * Presses button [index] (0-based, as listed) of a notification. With [reply], fills the button's
+     * text box first, like typing an answer in the notification and tapping Send.
+     */
+    fun act(key: String, index: Int, reply: String?): ActionResult {
+        val svc = instance ?: return ActionResult.NO_NOTIFICATION
+        val sbn = find(svc, key) ?: return ActionResult.NO_NOTIFICATION
+        val action = sbn.notification.actions?.getOrNull(index) ?: return ActionResult.NO_ACTION
+        val pi = action.actionIntent ?: return ActionResult.NO_ACTION
+        val field = action.remoteInputs?.firstOrNull { it.allowFreeFormInput }
+        val fill: Intent? = when {
+            reply != null && field == null -> return ActionResult.NO_REPLY_FIELD
+            reply == null && field != null -> return ActionResult.NEEDS_TEXT
+            reply != null && field != null -> Intent().also { intent ->
+                val results = Bundle().apply { putCharSequence(field.resultKey, reply) }
+                RemoteInput.addResultsToIntent(arrayOf(field), intent, results)
+                RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT)
+            }
+            else -> null
+        }
+        return try {
+            pi.send(svc.applicationContext, 0, fill, null, null, null, backgroundStartOptions())
+            ActionResult.DONE
+        } catch (e: Exception) {
+            ActionResult.FAILED
+        }
+    }
+
     fun dismiss(key: String): Boolean {
         val svc = instance ?: return false
         val sbn = find(svc, key) ?: return false
@@ -146,7 +190,7 @@ object Notifications {
 
     suspend fun ensureAccess(context: Context): Boolean {
         if (connected) return true
-        RootShell.exec("cmd notification allow_listener ${RootShell.quote(LISTENER)}")
+        Shell.exec("cmd notification allow_listener ${Shell.quote(LISTENER)}")
         try {
             NotificationListenerService.requestRebind(ComponentName(context, NotifyListener::class.java))
         } catch (e: Exception) {
@@ -160,6 +204,6 @@ object Notifications {
     }
 
     suspend fun revokeAccess() {
-        RootShell.exec("cmd notification disallow_listener ${RootShell.quote(LISTENER)}")
+        Shell.exec("cmd notification disallow_listener ${Shell.quote(LISTENER)}")
     }
 }

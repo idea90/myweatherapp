@@ -2,7 +2,7 @@ package dev.phonemcp.display
 
 import android.content.Context
 import android.hardware.display.DisplayManager
-import dev.phonemcp.device.RootShell
+import dev.phonemcp.device.Shell
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,17 +79,17 @@ object BackgroundDisplay {
     }
 
     private suspend fun getGlobal(name: String): String? {
-        val r = RootShell.exec("settings get global $name")
+        val r = Shell.exec("settings get global $name")
         val v = r.output.trim()
         return if (!r.ok || v.isEmpty() || v == "null") null else v
     }
 
     private suspend fun putGlobal(name: String, value: String) {
-        val r = RootShell.exec("settings put global $name ${RootShell.quote(value)}")
+        val r = Shell.exec("settings put global $name ${Shell.quote(value)}")
         if (!r.ok) throw IllegalStateException("settings put $name failed: ${r.output.take(200)}")
     }
 
     private suspend fun setOrDelete(name: String, value: String?) {
-        if (value == null) RootShell.exec("settings delete global $name") else putGlobal(name, value)
+        if (value == null) Shell.exec("settings delete global $name") else putGlobal(name, value)
     }
 }

@@ -56,6 +56,35 @@
             android:taskAffinity=""
             android:theme="@style/Theme.PhoneMcp" />
 
+        <!-- get_clipboard: an invisible window that reads the clipboard once it has focus, then closes. -->
+        <activity
+            android:name=".clip.ClipboardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- share_file: hands a copy of the file to the app the user picks. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Shizuku backend: lets the Shizuku server hand this app its binder. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <!-- Fast, read-only screen reading. Switched on through root only while the server runs. -->
         <service
             android:name=".a11y.PhoneA11yService"

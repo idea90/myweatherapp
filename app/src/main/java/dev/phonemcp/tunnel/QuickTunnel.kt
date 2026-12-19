@@ -28,6 +28,8 @@ class QuickTunnel(
     private val onLog: (String) -> Unit,
     /** Human-readable status while not connected (waiting, rate limited...). */
     private val onStatus: (String) -> Unit = {},
+    /** Set for a named tunnel on the user's own domain; null for a quick tunnel. */
+    private val named: NamedTunnelConfig? = null,
 ) : Tunnel {
     private var job: Job? = null
     @Volatile private var process: Process? = null
@@ -79,11 +81,12 @@ class QuickTunnel(
         val bin = File(context.applicationInfo.nativeLibraryDir, "libcloudflared.so")
         if (!bin.exists()) throw IllegalStateException("cloudflared binary missing from APK (${bin.path})")
         val home = File(context.filesDir, "cloudflared").apply { mkdirs() }
-        val pb = ProcessBuilder(
-            bin.absolutePath, "tunnel", "--no-autoupdate",
-            "--url", "http://127.0.0.1:$localPort",
-        ).redirectErrorStream(true).directory(home)
+        val args = if (named == null) listOf(bin.absolutePath, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:$localPort")
+            else listOf(bin.absolutePath, "tunnel", "--no-autoupdate", "run")
+        val pb = ProcessBuilder(args).redirectErrorStream(true).directory(home)
         pb.environment().apply {
+            // The token goes in the environment, not the command line, so other processes can't read it.
+            if (named != null) put("TUNNEL_TOKEN", named.token)
             put("HOME", home.absolutePath)
             put("CLOUDFLARED_DNS", dnsServers().joinToString(","))
             // Go on linux/arm64 does not know where Android keeps CA certificates.
@@ -96,7 +99,11 @@ class QuickTunnel(
             runInterruptible {
                 p.inputStream.bufferedReader().useLines { lines ->
                     for (line in lines) {
-                        onLog(line.take(300))
+                        onLog((if (named == null) line else line.replace(named.token, "[token]")).take(300))
+                        if (named != null) {
+                            if ("Registered tunnel connection" in line) onUrl("https://${named.hostname}")
+                            continue
+                        }
                         if ("status 429" in line) rateLimited = true
                         urlRegex.find(line)?.let { onUrl(it.value) }
                     }

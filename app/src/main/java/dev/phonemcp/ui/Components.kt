@@ -149,3 +149,32 @@ fun Dot(color: Color, size: Dp = 8.dp) = Box(Modifier.size(size).clip(CircleShap
 @Composable
 fun ActionRow(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.padding(horizontal = Gutter - 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+
+/** A few choices as one bordered control; the chosen one is filled black. */
+@Composable
+fun Segmented(options: List<String>, selected: Int, onPick: (Int) -> Unit, enabled: Boolean = true) {
+    val shape = RoundedCornerShape(6.dp)
+    Row(Modifier.clip(shape).border(1.dp, Palette.Line, shape)) {
+        options.forEachIndexed { i, label ->
+            val on = i == selected
+            Box(
+                Modifier.background(if (on) (if (enabled) Palette.Ink else Palette.Ink3) else Color.Transparent)
+                    .clickable(enabled = enabled) { onPick(i) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) Color.White else Palette.Ink2)
+            }
+        }
+    }
+}
+
+/** A title and detail over a full-width control, for rows whose control is too wide to sit beside the text. */
+@Composable
+fun StackedRow(title: String, detail: String? = null, control: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 10.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = Palette.Ink)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink2)
+        Spacer(Modifier.height(8.dp))
+        control()
+    }
+}

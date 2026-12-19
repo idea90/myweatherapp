@@ -63,6 +63,13 @@ private fun ModeSwitch(current: AppMode, onPick: (AppMode) -> Unit) {
 }
 
 @Composable
+private fun AccessRow(title: String, detail: String, value: Access, onPick: (Access) -> Unit) {
+    dev.phonemcp.ui.StackedRow(title, detail) {
+        dev.phonemcp.ui.Segmented(listOf("Off", "Ask", "Allow"), value.ordinal, { onPick(Access.entries[it]) })
+    }
+}
+
+@Composable
 fun AppPolicyScreen(
     policy: AppPolicy,
     apps: List<Pair<String, String>>,
@@ -74,6 +81,12 @@ fun AppPolicyScreen(
     var typing by remember(policy) { mutableStateOf(policy.askBeforeTyping) }
     var closing by remember(policy) { mutableStateOf(policy.askBeforeClosingApps) }
     var notifs by remember(policy) { mutableStateOf(policy.askBeforeOpeningNotifications) }
+    var notifActions by remember(policy) { mutableStateOf(policy.askBeforeNotificationActions) }
+    var clipboard by remember(policy) { mutableStateOf(policy.clipboardRead) }
+    var files by remember(policy) { mutableStateOf(policy.files) }
+    var shell by remember(policy) { mutableStateOf(policy.shell) }
+    var logcat by remember(policy) { mutableStateOf(policy.logcat) }
+    var settingsAccess by remember(policy) { mutableStateOf(policy.settingsChange) }
     var query by remember { mutableStateOf("") }
 
     val filtered = remember(apps, query) {
@@ -101,6 +114,19 @@ fun AppPolicyScreen(
             ListRow("Types text") { PlainSwitch(typing, { typing = it; policy.askBeforeTyping = it }) }
             ListRow("Closes an app") { PlainSwitch(closing, { closing = it; policy.askBeforeClosingApps = it }) }
             ListRow("Opens a notification") { PlainSwitch(notifs, { notifs = it; policy.askBeforeOpeningNotifications = it }) }
+            ListRow("Presses a notification button or replies to a message") {
+                PlainSwitch(notifActions, { notifActions = it; policy.askBeforeNotificationActions = it })
+            }
+            Rule(Modifier.padding(top = 8.dp))
+            SectionHeader("Extra powers")
+            Text("Off: Claude can't. Ask: the phone asks you first (once until Phone MCP stops, or for every shell command). Allow: no question.",
+                style = MaterialTheme.typography.bodyMedium, color = Palette.Ink2,
+                modifier = Modifier.padding(start = Gutter, end = Gutter, bottom = 4.dp))
+            AccessRow("Read the clipboard", "Text marked sensitive (passwords) is never read", clipboard) { clipboard = it; policy.clipboardRead = it }
+            AccessRow("Files", "List, read and share files in shared storage, not apps' private data", files) { files = it; policy.files = it }
+            AccessRow("Change settings", "Wi-Fi, Bluetooth, brightness, volume, Do Not Disturb", settingsAccess) { settingsAccess = it; policy.settingsChange = it }
+            AccessRow("System log", "Recent logcat lines, which can include details from any app", logcat) { logcat = it; policy.logcat = it }
+            AccessRow("Shell commands", "With root a command can change anything, so Ask shows every command", shell) { shell = it; policy.shell = it }
             Rule(Modifier.padding(top = 8.dp))
             SectionHeader("Apps")
             Row(

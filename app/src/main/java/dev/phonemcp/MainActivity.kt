@@ -69,7 +69,9 @@ import dev.phonemcp.mcp.ToolCallRecord
 import dev.phonemcp.notify.Notifications
 import dev.phonemcp.policy.AppPolicy
 import dev.phonemcp.policy.AppPolicyScreen
+import dev.phonemcp.device.BackendChoice
 import dev.phonemcp.tunnel.FunnelTunnel
+import dev.phonemcp.tunnel.NamedTunnelConfig
 import dev.phonemcp.ui.ActionRow
 import dev.phonemcp.ui.Dot
 import dev.phonemcp.ui.Gutter
@@ -100,13 +102,14 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             PhoneMcpTheme {
-                var showPolicy by remember { mutableStateOf(false) }
+                var screen by remember { mutableStateOf("home") }
                 Box(Modifier.fillMaxSize().background(Palette.Bg)) {
-                    if (showPolicy) {
-                        BackHandler { showPolicy = false }
-                        AppAccessScreen(onBack = { showPolicy = false })
-                    } else {
-                        HomeScreen(onOpenAppAccess = { showPolicy = true })
+                    if (screen != "home") BackHandler { screen = "home" }
+                    when (screen) {
+                        "access" -> AppAccessScreen(onBack = { screen = "home" })
+                        "activity" -> ActivityLogScreen(onBack = { screen = "home" })
+                        "macros" -> MacrosScreen(onBack = { screen = "home" })
+                        else -> HomeScreen(onOpen = { screen = it })
                     }
                 }
             }
@@ -136,7 +139,7 @@ private fun maskUrl(url: String): String {
 }
 
 @Composable
-private fun HomeScreen(onOpenAppAccess: () -> Unit) {
+private fun HomeScreen(onOpen: (String) -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val state by AppState.ui.collectAsState()
@@ -175,7 +178,10 @@ private fun HomeScreen(onOpenAppAccess: () -> Unit) {
         SectionHeader("Connection")
         RadioRow("Cloudflare quick tunnel", "Public https URL, no account. It changes each time you start the server; Pause keeps it.",
             mode == ConnectionMode.QUICK_TUNNEL, !running) { mode = ConnectionMode.QUICK_TUNNEL; prefs.mode = mode }
-        RadioRow("Tailscale Funnel", "A fixed ts.net URL you add in Claude once. Needs a free Tailscale account with HTTPS and Funnel on.",
+        RadioRow("Your own domain (Cloudflare)", "A fixed URL on a domain you have on Cloudflare, through a tunnel you make in its dashboard.",
+            mode == ConnectionMode.CLOUDFLARE_NAMED, !running) { mode = ConnectionMode.CLOUDFLARE_NAMED; prefs.mode = mode }
+        if (mode == ConnectionMode.CLOUDFLARE_NAMED) NamedTunnelFields(prefs, enabled = !running)
+        RadioRow("Tailscale Funnel", "A fixed ts.net URL you add in Claude once. Needs a free Tailscale account with HTTPS and Funnel on. Root only.",
             mode == ConnectionMode.TAILSCALE_FUNNEL, !running) { mode = ConnectionMode.TAILSCALE_FUNNEL; prefs.mode = mode }
         RadioRow("Local only", "For testing with adb forward. Claude can't reach it.",
             mode == ConnectionMode.LOCAL_ONLY, !running) { mode = ConnectionMode.LOCAL_ONLY; prefs.mode = mode }
@@ -198,9 +204,41 @@ private fun HomeScreen(onOpenAppAccess: () -> Unit) {
                 onClick = { scope.launch { FunnelTunnel.logout(ctx); loggedOut = true } })
         }
 
+        var signIn by remember { mutableStateOf(prefs.signIn) }
+        ListRow("Sign in instead of a secret URL", "Claude signs in (OAuth) and you approve it on this phone. Best with a fixed URL.", enabled = !running) {
+            PlainSwitch(signIn, { on -> signIn = on; prefs.signIn = on }, enabled = !running)
+        }
+        if (signIn) {
+            val oauth = remember { dev.phonemcp.oauth.OAuth.server(ctx) }
+            var count by remember { mutableIntStateOf(oauth.signedInCount()) }
+            ListRow("Sign out all connectors", if (count == 0) "None signed in" else "$count signed in",
+                enabled = count > 0, titleColor = Palette.Red, onClick = { oauth.signOutAll(); count = 0 })
+        }
+
+        Rule(Modifier.padding(top = 12.dp))
+        SectionHeader("Access")
+        var backend by remember { mutableStateOf(prefs.backendChoice) }
+        RadioRow("Automatic", "Root if it's granted, otherwise Shizuku.", backend == BackendChoice.AUTO, !running) {
+            backend = BackendChoice.AUTO; prefs.backendChoice = backend
+        }
+        RadioRow("Root", "Magisk, KernelSU or APatch.", backend == BackendChoice.ROOT, !running) {
+            backend = BackendChoice.ROOT; prefs.backendChoice = backend
+        }
+        RadioRow("Shizuku", "For phones without root: start Shizuku (wireless debugging works) and allow Phone MCP in it. " +
+            "Everything works except Tailscale Funnel.", backend == BackendChoice.SHIZUKU, !running) {
+            backend = BackendChoice.SHIZUKU; prefs.backendChoice = backend
+        }
+
         Rule(Modifier.padding(top = 12.dp))
         SectionHeader("What Claude may do")
-        ListRow("App access", "Allow, ask first or block, per app", onClick = onOpenAppAccess) {
+        ListRow("App access and extra powers", "Per app, plus clipboard, files, settings, log and shell", onClick = { onOpen("access") }) {
+            Ic(R.drawable.ic_chevron_right, Palette.Ink3)
+        }
+        var takeover by remember { mutableStateOf(prefs.takeoverEnabled) }
+        ListRow("Pause when I touch the screen", "If you touch the screen while Claude is using it, Claude pauses until you tap Resume. Applies from the next start.") {
+            PlainSwitch(takeover, { on -> takeover = on; prefs.takeoverEnabled = on })
+        }
+        ListRow("Macros", "Action sequences Claude recorded", onClick = { onOpen("macros") }) {
             Ic(R.drawable.ic_chevron_right, Palette.Ink3)
         }
         var border by remember { mutableStateOf(prefs.borderEnabled) }
@@ -238,14 +276,17 @@ private fun HomeScreen(onOpenAppAccess: () -> Unit) {
         Rule(Modifier.padding(top = 12.dp))
         SectionHeader("Activity")
         ActivityList(state.activity)
+        ListRow("Activity log", "Saved for 7 days, with pictures of the screen", onClick = { onOpen("activity") }) {
+            Ic(R.drawable.ic_chevron_right, Palette.Ink3)
+        }
 
         Rule(Modifier.padding(top = 12.dp))
         SectionHeader("Diagnostics")
         LogRows(state.tunnelLog)
         ListRow("Version", trailing = { Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium, color = Palette.Ink2) })
-        ListRow("Root", trailing = {
-            Text(when (state.root) { true -> "Granted"; false -> "Not granted"; null -> "Checked on start" },
-                style = MaterialTheme.typography.bodyMedium, color = if (state.root == false) Palette.Red else Palette.Ink2)
+        ListRow("Access", trailing = {
+            Text(state.backend ?: if (state.root == false) "Root not granted" else "Checked on start",
+                style = MaterialTheme.typography.bodyMedium, color = if (state.root == false && state.backend == null) Palette.Red else Palette.Ink2)
         })
         Spacer(Modifier.height(32.dp))
     }
@@ -272,6 +313,7 @@ private fun ServerRow(state: UiState, idle: Int, running: Boolean) {
                 state.phase == Phase.STOPPED -> "Off. Claude can't reach this phone." to Palette.Ink2
                 state.phase == Phase.STARTING -> state.status to Palette.Ink2
                 state.phase == Phase.ERROR -> state.status to Palette.Red
+                state.paused && state.takeover -> "Paused because you touched the screen. Tap Resume to hand control back to Claude." to Palette.Amber
                 state.paused && state.autoPaused -> "Paused after $idle min without requests. Claude's calls are refused until you resume." to Palette.Amber
                 state.paused -> "Paused. Claude's calls are refused until you resume." to Palette.Amber
                 active -> "Claude is using the phone." to Palette.Orange
@@ -293,6 +335,50 @@ private fun ServerRow(state: UiState, idle: Int, running: Boolean) {
             SolidButton("Resume", onClick = { McpService.send(ctx, McpService.ACTION_TOGGLE_PAUSE) })
         }
     }
+}
+
+/** Hostname, tunnel token and port for a Cloudflare named tunnel. The token is never shown once saved. */
+@Composable
+private fun NamedTunnelFields(prefs: Prefs, enabled: Boolean) {
+    var host by remember { mutableStateOf(prefs.cfHostname) }
+    var tokenInput by remember { mutableStateOf("") }
+    var tokenSaved by remember { mutableStateOf(NamedTunnelConfig.tunnelId(prefs.cfToken) != null) }
+    var tokenError by remember { mutableStateOf(false) }
+    var port by remember { mutableStateOf(prefs.cfPort.toString()) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = Palette.Ink, unfocusedBorderColor = Palette.Line, focusedLabelColor = Palette.Ink,
+        unfocusedLabelColor = Palette.Ink2, cursorColor = Palette.Ink,
+    )
+    Text("In the Cloudflare dashboard: Zero Trust, Networks, Tunnels, Create a tunnel (cloudflared). Add a public hostname " +
+        "on your domain with service HTTP and URL 127.0.0.1:${port.toIntOrNull() ?: NamedTunnelConfig.DEFAULT_PORT}, then paste the token from the install command here.",
+        style = MaterialTheme.typography.bodySmall, color = Palette.Ink2, modifier = Modifier.padding(horizontal = Gutter, vertical = 4.dp))
+    OutlinedTextField(
+        value = host, enabled = enabled, singleLine = true,
+        onValueChange = { host = it; prefs.cfHostname = NamedTunnelConfig.cleanHostname(it) },
+        label = { Text("Public hostname, e.g. phone.example.com") }, shape = RoundedCornerShape(8.dp), colors = fieldColors,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 4.dp),
+    )
+    OutlinedTextField(
+        value = tokenInput, enabled = enabled, singleLine = true,
+        onValueChange = { v ->
+            tokenInput = v
+            val t = NamedTunnelConfig.extractToken(v)
+            if (t != null && NamedTunnelConfig.tunnelId(t) != null) { prefs.cfToken = t; tokenSaved = true; tokenError = false; tokenInput = "" }
+            else tokenError = v.isNotBlank()
+        },
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        label = { Text(if (tokenSaved) "Tunnel token saved (paste to replace)" else "Tunnel token") },
+        isError = tokenError, shape = RoundedCornerShape(8.dp), colors = fieldColors,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 4.dp),
+    )
+    if (tokenError) Text("That isn't a Cloudflare tunnel token.", style = MaterialTheme.typography.bodySmall, color = Palette.Red,
+        modifier = Modifier.padding(horizontal = Gutter))
+    OutlinedTextField(
+        value = port, enabled = enabled, singleLine = true,
+        onValueChange = { v -> port = v.filter { it.isDigit() }.take(5); port.toIntOrNull()?.takeIf { NamedTunnelConfig.validPort(it) }?.let { prefs.cfPort = it } },
+        label = { Text("Local port (1024 to 65535)") }, shape = RoundedCornerShape(8.dp), colors = fieldColors,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 4.dp),
+    )
 }
 
 @Composable

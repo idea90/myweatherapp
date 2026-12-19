@@ -12,14 +12,25 @@ import android.os.IBinder
 import android.os.PowerManager
 import dev.phonemcp.device.PhoneDevice
 import dev.phonemcp.device.PhoneTools
+import dev.phonemcp.device.Backend
+import dev.phonemcp.device.BackendChoice
 import dev.phonemcp.device.RootShell
-import dev.phonemcp.device.SERVER_INSTRUCTIONS
+import dev.phonemcp.device.Shell
+import dev.phonemcp.device.ShizukuShell
+import dev.phonemcp.device.serverInstructions
+import dev.phonemcp.takeover.Takeover
+import dev.phonemcp.takeover.TakeoverWatcher
 import dev.phonemcp.mcp.AppGuard
 import dev.phonemcp.mcp.HttpServer
 import dev.phonemcp.mcp.McpHandler
 import dev.phonemcp.mcp.Secrets
 import dev.phonemcp.tunnel.FunnelTunnel
+import dev.phonemcp.tunnel.NamedTunnelConfig
 import dev.phonemcp.tunnel.QuickTunnel
+import dev.phonemcp.oauth.AuthRequest
+import dev.phonemcp.oauth.OAuth
+import dev.phonemcp.oauth.OAuthServer
+import dev.phonemcp.policy.Decision
 import dev.phonemcp.tunnel.Tunnel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +40,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import dev.phonemcp.a11y.A11y
+import dev.phonemcp.activity.ActivityLog
 import dev.phonemcp.border.ControlBorder
 import dev.phonemcp.display.BackgroundDisplay
 import dev.phonemcp.notify.Notifications
@@ -65,6 +77,7 @@ class McpService : Service() {
     @Volatile private var lastActivity = System.currentTimeMillis()
     @Volatile private var lastToolCall = 0L
     private var screenLock: PowerManager.WakeLock? = null
+    private var takeoverWatcher: TakeoverWatcher? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -74,7 +87,8 @@ class McpService : Service() {
             ACTION_TOGGLE_PAUSE -> {
                 // Resuming restarts the idle timer, so it doesn't pause again straight away.
                 lastActivity = System.currentTimeMillis()
-                AppState.update { it.copy(paused = !it.paused, autoPaused = false) }
+                if (AppState.paused) Takeover.resumedAt = System.currentTimeMillis()
+                AppState.update { it.copy(paused = !it.paused, autoPaused = false, takeover = false) }
                 if (AppState.paused) ControlBorder.hide()
                 updateScreenLock()
                 if (server != null) notifyNow()
@@ -90,45 +104,65 @@ class McpService : Service() {
         if (server != null) return
         createChannel()
         startForeground(NOTIF_ID, buildNotification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking root…", url = null, action = null, tunnelLog = emptyList(), paused = false, autoPaused = false) }
+        AppState.update { it.copy(phase = Phase.STARTING, status = "Checking access…", url = null, action = null, tunnelLog = emptyList(), paused = false, autoPaused = false, takeover = false, backend = null) }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch {
             val prefs = Prefs(this@McpService)
-            if (!RootShell.isAvailable()) {
-                AppState.update { it.copy(root = false) }
-                fail("Root not granted. Allow Phone MCP in your root manager (Magisk / KernelSU / APatch), then start again.")
+            Shell.init(this@McpService)
+            val backend = pickBackend(prefs.backendChoice) ?: return@launch
+            Shell.backend = backend
+            AppState.update { it.copy(root = backend == Backend.ROOT, backend = Shell.describe()) }
+            if (backend == Backend.SHIZUKU && prefs.mode == ConnectionMode.TAILSCALE_FUNNEL) {
+                fail("Tailscale Funnel needs root for now. With Shizuku, use the Cloudflare tunnel.")
                 return@launch
             }
-            AppState.update { it.copy(root = true) }
             AppState.screenshotScale = prefs.screenshotScale
             AppState.notificationsAllowed = prefs.notificationsAllowed
+            ActivityLog.init(this@McpService)
+            ActivityLog.thumbnailsEnabled = prefs.thumbnails
             enableExtras(prefs)
 
             val device = PhoneDevice(this@McpService)
             val tools = PhoneTools(this@McpService, device, AppGuard.default(packageName), AppPolicy(this@McpService), AppState)
             val handler = McpHandler(
                 tools = tools.all, serverName = "phone-mcp", serverVersion = BuildConfig.VERSION_NAME,
-                instructions = SERVER_INSTRUCTIONS,
+                instructions = serverInstructions(Shell.describe()),
                 onToolCall = {
                     AppState.addActivity(it)
+                    ActivityLog.record(it)
                     lastActivity = System.currentTimeMillis(); lastToolCall = lastActivity
                     updateScreenLock()
                 },
             )
-            val port = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
-            val http = HttpServer(port, { prefs.secret }, handler, onRequest = { lastActivity = System.currentTimeMillis() })
+            // A named tunnel's public hostname points at a fixed port (set in the Cloudflare dashboard); otherwise any free one.
+            val named = if (prefs.mode == ConnectionMode.CLOUDFLARE_NAMED) {
+                val token = prefs.cfToken; val host = prefs.cfHostname
+                if (NamedTunnelConfig.tunnelId(token) == null || host.isEmpty()) {
+                    fail("Set up your own domain first: paste the tunnel token from Cloudflare and the hostname, below Connection.")
+                    return@launch
+                }
+                NamedTunnelConfig(token, host, prefs.cfPort)
+            } else null
+            AppState.redactions = listOfNotNull(prefs.secret, named?.token)
+            val port = named?.port ?: ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            val signIn = prefs.signIn
+            val oauth = if (signIn) OAuth.server(this@McpService) else null
+            publicBase = null
+            val http = HttpServer(port, { prefs.secret }, handler, onRequest = { lastActivity = System.currentTimeMillis() },
+                oauth = oauth, publicBase = { publicBase }, onAuthorize = { req -> oauth?.let { askSignIn(it, req) } })
             try {
                 http.start()
             } catch (e: Exception) {
-                fail("Server failed to start: ${e.message}")
+                fail("Server failed to start on port $port: ${e.message}")
                 return@launch
             }
             server = http
             acquireWakeLock()
-            val path = Secrets.endpointPath(prefs.secret)
+            val path = if (signIn) "/mcp" else Secrets.endpointPath(prefs.secret)
 
             when (prefs.mode) {
                 ConnectionMode.LOCAL_ONLY -> {
+                    publicBase = "http://127.0.0.1:$port"
                     AppState.update {
                         it.copy(phase = Phase.RUNNING, url = "http://127.0.0.1:$port$path",
                             status = "Running locally on port $port. Claude can't reach this; use it for testing with adb forward.")
@@ -143,6 +177,15 @@ class McpService : Service() {
                         onStatus = ::setWaitingStatus,
                     ).also { it.start() }
                 }
+                ConnectionMode.CLOUDFLARE_NAMED -> {
+                    AppState.update { it.copy(status = "Connecting to your Cloudflare tunnel…") }
+                    tunnel = QuickTunnel(this@McpService, port, scope,
+                        onUrl = urlHandler(path, fixedUrl = true),
+                        onLog = AppState::addTunnelLog,
+                        onStatus = ::setWaitingStatus,
+                        named = named,
+                    ).also { it.start() }
+                }
                 ConnectionMode.TAILSCALE_FUNNEL -> {
                     tunnel = FunnelTunnel(this@McpService, port, FunnelTunnel.cleanHostname(prefs.tsHostname), scope,
                         onUrl = urlHandler(path, fixedUrl = true),
@@ -154,7 +197,81 @@ class McpService : Service() {
             }
             idleWatch(prefs.idleMinutes)
             screenWatch()
+            if (prefs.takeoverEnabled) startTakeover(device)
         }
+    }
+
+    /**
+     * Root if it's granted (unless the user chose Shizuku), else Shizuku. Calls [fail] and returns null
+     * when neither works.
+     */
+    private suspend fun pickBackend(choice: BackendChoice): Backend? {
+        if (choice != BackendChoice.SHIZUKU) {
+            AppState.update { it.copy(status = "Checking root…") }
+            if (RootShell.isAvailable()) return Backend.ROOT
+            if (choice == BackendChoice.ROOT) {
+                AppState.update { it.copy(root = false) }
+                fail("Root not granted. Allow Phone MCP in your root manager (Magisk / KernelSU / APatch), then start again.")
+                return null
+            }
+        }
+        if (!ShizukuShell.running()) {
+            fail(if (choice == BackendChoice.AUTO)
+                "Phone MCP needs root or Shizuku. Root wasn't granted and Shizuku isn't running. Install Shizuku, start it " +
+                    "(wireless debugging works without a computer), then start again."
+            else "Shizuku isn't running. Open Shizuku, start it, then start again.")
+            return null
+        }
+        if (!ShizukuShell.hasPermission()) {
+            AppState.update { it.copy(status = "Allow Phone MCP in Shizuku's prompt…") }
+            if (!ShizukuShell.requestPermission()) {
+                fail("Shizuku permission not granted. Allow Phone MCP in Shizuku, then start again.")
+                return null
+            }
+        }
+        AppState.update { it.copy(status = "Connecting to Shizuku…") }
+        if (!ShizukuShell.connect(this)) {
+            fail("Phone MCP's helper didn't start in Shizuku. Restart Shizuku, then start again.")
+            return null
+        }
+        return Backend.SHIZUKU
+    }
+
+    // ---------- Sign-in (OAuth) ----------
+
+    /** The public base URL (no path) once the tunnel reports it; the OAuth endpoints are built from it. */
+    @Volatile private var publicBase: String? = null
+
+    /** Asks the user on the phone whether a connector may sign in, and gives the OAuth server the answer. */
+    private fun askSignIn(oauth: OAuthServer, req: AuthRequest) {
+        scope.launch {
+            val code = req.pairingCode.chunked(3).joinToString(" ")
+            val title = "Let a connector sign in?"
+            val detail = "An app calling itself \"${req.clientName.take(60)}\" wants to control this phone through Phone MCP.\n\n" +
+                "Allow it only if you just added Phone MCP in Claude and your browser shows the code $code."
+            val deadline = System.currentTimeMillis() + OAuthServer.REQUEST_TTL_MS
+            while (isActive && System.currentTimeMillis() < deadline) {
+                val d = Approvals.request(this@McpService, title, detail, null, waitMs = 25_000) ?: continue
+                oauth.decide(req.id, d != Decision.DENY)
+                return@launch
+            }
+        }
+    }
+
+    // ---------- Takeover ----------
+
+    private fun startTakeover(device: PhoneDevice) {
+        takeoverWatcher = TakeoverWatcher(this, scope,
+            isPaused = { AppState.paused },
+            isOnFloatingWindow = { x, y -> device.floating(0).visible.any { it.bounds.contains(x, y) } },
+            onTakeover = {
+                AppState.update { it.copy(paused = true, autoPaused = false, takeover = true) }
+                ControlBorder.hide()
+                updateScreenLock()
+                notifyNow()
+            },
+            onLog = AppState::addTunnelLog,
+        ).also { it.start() }
     }
 
     // ---------- Keep the screen on ----------
@@ -198,8 +315,8 @@ class McpService : Service() {
      */
     private suspend fun enableExtras(prefs: Prefs) {
         // Lets the approval prompt open over other apps (Android blocks background activity starts otherwise).
-        RootShell.exec("appops set $packageName SYSTEM_ALERT_WINDOW allow")
-        RootShell.exec("pm grant $packageName android.permission.POST_NOTIFICATIONS")
+        Shell.exec("appops set $packageName SYSTEM_ALERT_WINDOW allow")
+        Shell.exec("pm grant $packageName android.permission.POST_NOTIFICATIONS")
         if (!A11y.enable()) AppState.addTunnelLog("Phone MCP: accessibility service didn't start; using uiautomator for the UI tree.")
         if (prefs.notificationsAllowed && !Notifications.ensureAccess(this))
             AppState.addTunnelLog("Phone MCP: notification access didn't connect.")
@@ -216,6 +333,7 @@ class McpService : Service() {
                 runCatching { BackgroundDisplay.stop() }
                 runCatching { A11y.disable() }
                 runCatching { Notifications.revokeAccess() }
+                if (Shell.backend == Backend.SHIZUKU) runCatching { ShizukuShell.disconnect() }
             }
         }
     }
@@ -238,6 +356,7 @@ class McpService : Service() {
                     notifyNow()
                 }
             } else {
+                publicBase = base
                 val changed = !fixedUrl && previousUrl != null && previousUrl != base
                 previousUrl = base
                 val status = when {
@@ -279,13 +398,14 @@ class McpService : Service() {
 
     private fun shutdown(message: String) {
         cleanup()
-        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, action = null, paused = false, autoPaused = false) }
+        AppState.update { it.copy(phase = Phase.STOPPED, status = message, url = null, action = null, paused = false, autoPaused = false, takeover = false) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun cleanup() {
         val wasRunning = server != null
+        takeoverWatcher?.stop(); takeoverWatcher = null
         tunnel?.stop(); tunnel = null
         server?.stop(); server = null
         if (wasRunning) disableExtras()
@@ -317,6 +437,7 @@ class McpService : Service() {
     private fun notifyNow() {
         val s = AppState.ui.value
         val text = when {
+            s.takeover -> "You touched the screen, so Claude paused. Tap Resume to hand control back"
             s.autoPaused -> "Paused (no requests for a while). Tap Resume to let Claude in again"
             s.paused -> "Paused: Claude can't see or control the phone"
             s.phase == Phase.RUNNING -> "Claude can see and control this phone"
