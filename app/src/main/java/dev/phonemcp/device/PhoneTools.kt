@@ -228,11 +228,10 @@ class PhoneTools(
         // On an agent's screen, its cursor is drawn in its pane of the agents window.
         if (step.display.startsWith("agent:")) {
             val id = dev.phonemcp.agent.AgentHub.displayOf(step.display.removePrefix("agent:")) ?: return
-            val K = dev.phonemcp.agent.AgentHub.CursorKind
             when (step) {
-                is dev.phonemcp.macro.MacroStep.Tap -> dev.phonemcp.agent.AgentHub.cursor(id, K.TAP, step.x, step.y)
-                is dev.phonemcp.macro.MacroStep.LongPress -> dev.phonemcp.agent.AgentHub.cursor(id, K.HOLD, step.x, step.y)
-                is dev.phonemcp.macro.MacroStep.Swipe -> dev.phonemcp.agent.AgentHub.cursor(id, K.DRAG, step.x1, step.y1, step.x2, step.y2)
+                is dev.phonemcp.macro.MacroStep.Tap -> dev.phonemcp.agent.AgentHub.cursor(id, dev.phonemcp.agent.AgentHub.CursorKind.TAP, step.x, step.y)
+                is dev.phonemcp.macro.MacroStep.LongPress -> dev.phonemcp.agent.AgentHub.cursor(id, dev.phonemcp.agent.AgentHub.CursorKind.HOLD, step.x, step.y)
+                is dev.phonemcp.macro.MacroStep.Swipe -> dev.phonemcp.agent.AgentHub.cursor(id, dev.phonemcp.agent.AgentHub.CursorKind.DRAG, step.x1, step.y1, step.x2, step.y2)
                 else -> {}
             }
         }

@@ -238,7 +238,7 @@ private val Bounce = spring<Dp>(dampingRatio = 0.5f, stiffness = Spring.Stiffnes
 private fun AgentsPanel() {
     val agents by AgentHub.ui.collectAsState()
     val size by AgentWindow.size.collectAsState()
-    val approvals by Approvals.queue.collectAsState()
+    val approvals by Approvals.requests.collectAsState()
     val cs = MaterialTheme.colorScheme
     var focus by remember { mutableStateOf<String?>(null) }
     val radius by animateDpAsState(if (size == AgentWindow.Size.BIG) 34.dp else 28.dp, Bounce, label = "r")

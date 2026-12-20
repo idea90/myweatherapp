@@ -52,8 +52,8 @@ object Approvals {
     val pending: StateFlow<ApprovalRequest?> = _pending
 
     /** Every open request, oldest first (the agents window answers its agents' requests from here). */
-    private val _queue = MutableStateFlow<List<ApprovalRequest>>(emptyList())
-    val queue: StateFlow<List<ApprovalRequest>> = _queue
+    private val _requests = MutableStateFlow<List<ApprovalRequest>>(emptyList())
+    val requests: StateFlow<List<ApprovalRequest>> = _requests
 
     fun isGrantedForSession(sessionKey: String): Boolean = synchronized(lock) { sessionKey in sessionGrants }
 
@@ -65,7 +65,7 @@ object Approvals {
             toCancel = ArrayList(queue)
             queue.clear()
             _pending.value = null
-            _queue.value = emptyList()
+            _requests.value = emptyList()
         }
         toCancel.forEach { it.deferred.cancel() }
         appContext?.let { cancelNotification(it) }
@@ -154,7 +154,7 @@ object Approvals {
 
     private fun updatePendingLocked() {
         _pending.value = queue.firstOrNull()?.req
-        _queue.value = queue.map { it.req }
+        _requests.value = queue.map { it.req }
     }
 
     private fun afterChange() {
