@@ -159,7 +159,8 @@ class PhoneTools(
         val agent = args.str("agent")?.takeIf { it.isNotBlank() }
             ?: args.str("display")?.takeIf { it.startsWith("agent:") }?.removePrefix("agent:")
         if (agent != null) return dev.phonemcp.agent.AgentHub.displayOf(agent)
-            ?: throw IllegalStateException("There's no agent screen named \"$agent\". Start one with agent {\"action\": \"start\", \"name\": \"$agent\"}.")
+            ?: throw IllegalStateException((dev.phonemcp.agent.AgentHub.closedReason(agent)?.let { "$it " } ?: "There's no agent screen named \"$agent\". ") +
+                "Start one with agent {\"action\": \"start\", \"name\": \"$agent\"}.")
         return plainDisplayOf(args)
     }
 
@@ -399,17 +400,20 @@ class PhoneTools(
         override val annotations = annotations(readOnly, destructive)
         override suspend fun call(args: JsonObject): ToolResult {
             // A sub-agent's call: its status shows in its pane, and the user's messages to it ride on the result.
-            val agent = args.str("agent")?.takeIf { it.isNotBlank() && dev.phonemcp.agent.AgentHub.displayOf(it) != null }
+            val named = args.str("agent")?.takeIf { it.isNotBlank() }
+                ?: args.str("display")?.takeIf { it.startsWith("agent:") }?.removePrefix("agent:")
+            val agent = named?.takeIf { dev.phonemcp.agent.AgentHub.displayOf(it) != null }
             val ctx = CurrentCall(name, System.currentTimeMillis()) + (agent?.let { dev.phonemcp.agent.AgentCall(it) } ?: kotlin.coroutines.EmptyCoroutineContext)
             val result = withContext(ctx) {
                 val live = !settings.paused
                 val status = statusText(name, args)
-                if (live) {
-                    if (agent != null) dev.phonemcp.agent.AgentHub.status(agent, status.removePrefix("Claude is ").replaceFirstChar { it.uppercase() })
-                    else ControlBorder.status(status)
-                }
+                // An agent's call shows in its pane. A call naming an agent that isn't there (closed, or a typo)
+                // fails without lighting up the main screen's border, which the user would read as Claude on it.
+                if (agent != null) dev.phonemcp.agent.AgentHub.begin(agent, if (live) status.removePrefix("Claude is ").replaceFirstChar { it.uppercase() } else null)
+                else if (live && named == null) ControlBorder.status(status)
                 try { body(args) } finally {
-                    if (live) { if (agent != null) dev.phonemcp.agent.AgentHub.status(agent, null) else ControlBorder.status(null) }
+                    if (agent != null) dev.phonemcp.agent.AgentHub.end(agent)
+                    else if (live && named == null) ControlBorder.status(null)
                 }
             }
             if (agent == null) return result
@@ -929,7 +933,8 @@ class PhoneTools(
                     return@tool ToolResult.error("Agent screens need Phone MCP's accessibility service, and it didn't start.")
                 hub.start(context, name)
                 ToolResult.text("Your screen is ready, $name. Pass agent:\"$name\" with every call (screenshot, get_ui_tree, tap, swipe, " +
-                    "type_text, press_key, open_app, wait tools). Begin with open_app. Stop it with agent {action:\"stop\", name:\"$name\"} when done.")
+                    "type_text, press_key, open_app, wait tools). Begin with open_app. Stop it with agent {action:\"stop\", name:\"$name\"} when done; " +
+                    "if you make no call for ${dev.phonemcp.agent.AgentRules.IDLE_MS / 60_000} minutes, it closes by itself.")
             }
             "stop" -> {
                 val name = args.str("name")?.trim().orEmpty()

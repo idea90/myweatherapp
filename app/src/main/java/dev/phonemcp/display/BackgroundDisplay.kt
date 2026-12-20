@@ -71,7 +71,8 @@ object BackgroundDisplay {
     private suspend fun restoreLocked() {
         displayId = null
         setOrDelete("overlay_display_devices", savedOverlay)
-        setOrDelete("force_resizable_activities", savedResizable)
+        // Agents still running need the setting on: they keep it and put the user's value back when they stop.
+        if (!dev.phonemcp.agent.AgentHub.takeOverResizable(savedResizable)) setOrDelete("force_resizable_activities", savedResizable)
         setOrDelete(DESKTOP_MODE, savedDesktop)
         savedOverlay = null
         savedResizable = null

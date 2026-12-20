@@ -3,12 +3,12 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.8.8. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.8.9. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
 orange border) passed a first test on the phone; approval prompts and floating windows (0.6.0) are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
 0.7.0 (Shizuku, takeover detection, notification buttons and replies, clipboard, files, shell, logcat, settings, macros,
 the saved activity log, your own domain, sign-in) passed a first test through Shizuku. 0.8.0 (fewer screenshots, the
-status label, Claude's cursor, the animated border) builds and passes its unit tests but hasn't run on a phone yet. 0.8.5 (dark Material 3 Expressive look, sub-agents and the agents window) passed a first test on the phone with root: the cursor, agent screens, opening apps and taps there worked. 0.8.6 fixed opening apps on agent screens (tested: Chrome opens a fresh window and loads pages). 0.8.7's panes were smooth on the phone and Clock read fine beside a second agent. 0.8.8 fixes what was left (Chrome stuck on its logo on an agent screen, and the server stalling while an app is stuck) and hasn't run on a phone yet.
+status label, Claude's cursor, the animated border) builds and passes its unit tests but hasn't run on a phone yet. 0.8.5 (dark Material 3 Expressive look, sub-agents and the agents window) passed a first test on the phone with root: the cursor, agent screens, opening apps and taps there worked. 0.8.6 fixed opening apps on agent screens (tested: Chrome opens a fresh window and loads pages). 0.8.7's panes were smooth on the phone and Clock read fine beside a second agent. 0.8.8 fixes what was left (Chrome stuck on its logo on an agent screen, and the server stalling while an app is stuck) and hasn't run on a phone yet. 0.8.9 is a sweep of sub-agent bugs (agents left open when a chat ends, reopening an app behind another, two agents reading at once, the agents window after rotation or a service restart) and hasn't run on a phone yet.
 
 ## What works
 

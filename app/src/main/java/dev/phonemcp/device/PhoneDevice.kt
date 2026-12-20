@@ -15,6 +15,7 @@ import android.view.Display
 import android.view.Surface
 import dev.phonemcp.a11y.A11y
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayOutputStream
@@ -141,7 +142,15 @@ class PhoneDevice(private val context: Context) {
     // ---------- UI tree ----------
 
     /** UI elements, from the accessibility service when it runs (fast, any display), else uiautomator (main display). */
-    suspend fun uiTree(display: Int = 0): List<UiNode> = withContext(Dispatchers.IO) {
+    suspend fun uiTree(display: Int = 0): List<UiNode> =
+        // Android reports a second screen's windows only while it is the screen touched last, and a read
+        // there may touch it to take that focus. Two agents reading at once took it from each other and both
+        // saw empty screens, so second-screen reads take turns.
+        if (display == 0) readTree(display) else secondScreenReads.withLock { readTree(display) }
+
+    private val secondScreenReads = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun readTree(display: Int): List<UiNode> = withContext(Dispatchers.IO) {
         val nodes = if (A11y.connected) {
             val skip = floating(display).pkgs
             val first = runCatching { A11y.bounded(2_500) { A11y.uiTree(display, skip) } }
@@ -284,7 +293,15 @@ class PhoneDevice(private val context: Context) {
         if (display == 0) { check(Shell.exec("am start -n ${Shell.quote(component.flattenToString())}")); return }
         // Already open there: nothing to do. A second launch would start another copy, and a second Chrome
         // started next to one still loading can stay on its logo for good.
-        if (hasTaskOn(display, pkg)) return
+        if (hasTaskOn(display, pkg)) {
+            if (foregroundPackage(display) == pkg) return
+            // Open there but behind another app: bring that task to the front. Without MULTIPLE_TASK Android
+            // reuses the app's task, and it looks on the screen it was asked for first, so the copy on this
+            // screen comes forward (not the user's own copy on the main screen).
+            check(Shell.exec("am start --display $display --windowingMode 1 -f 0x10000000 -a android.intent.action.MAIN " +
+                "-c android.intent.category.LAUNCHER -n ${Shell.quote(component.flattenToString())}"))
+            return
+        }
         // On a second screen, start a fresh copy of the app in its own task (NEW_TASK | MULTIPLE_TASK)
         // from its launcher entry. Otherwise Android moves the app's existing task over from the main
         // screen or another agent's: that takes the user's own Chrome tab, can leave the app stuck on its
@@ -296,13 +313,7 @@ class PhoneDevice(private val context: Context) {
     /** Whether [pkg] has a task on [display], from the system's task list (works even when the app is stuck). */
     suspend fun hasTaskOn(display: Int, pkg: String): Boolean {
         val r = Shell.exec("dumpsys activity activities | grep -E 'Display #|\\* Task\\{'")
-        var here = false
-        for (raw in r.output.lines()) {
-            val line = raw.trim()
-            if (line.startsWith("Display #")) { here = Regex("""^Display #$display\b""").containsMatchIn(line); continue }
-            if (here && Regex("""\b[AI]=(?:\d+:)?${Regex.escape(pkg)}\b""").containsMatchIn(line)) return true
-        }
-        return false
+        return dev.phonemcp.agent.AgentRules.hasTask(r.output, display, pkg)
     }
 
     fun appLabel(pkg: String): String = runCatching {

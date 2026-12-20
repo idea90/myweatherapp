@@ -116,6 +116,9 @@ object AgentWindow {
     private var owner: OverlayOwner? = null
     private var lp: WindowManager.LayoutParams? = null
     private var wm: WindowManager? = null
+    /** The accessibility service the window was added through; when it restarts, the window goes with it. */
+    private var host: PhoneA11yService? = null
+    private var rotation: android.content.ComponentCallbacks? = null
 
     val size = MutableStateFlow(Size.SMALL)
 
@@ -126,9 +129,20 @@ object AgentWindow {
     /** Shows the window while there are agents, removes it when there are none. */
     fun sync(anyAgents: Boolean) = main.post { if (anyAgents) ensureShown() else remove() }
 
+    /** The accessibility service connected or went away: put the window back if agents are still working. */
+    fun serviceChanged() = main.post {
+        val svc = PhoneA11yService.instance
+        if (view != null && (svc == null || svc !== host)) forget()
+        if (svc != null && AgentHub.count > 0) ensureShown()
+    }
+
     private fun ensureShown() {
-        if (view != null) return
         val svc = PhoneA11yService.instance ?: return
+        if (view != null) {
+            if (host === svc && view?.isAttachedToWindow == true) return
+            // The service restarted (or Android dropped the window): the old window is gone, add it again.
+            forget()
+        }
         val w = svc.getSystemService(WindowManager::class.java)
         val o = OverlayOwner().also { it.start() }
         val v = ComposeView(svc).apply {
@@ -145,16 +159,42 @@ object AgentWindow {
         }
         place(p, size.value, svc.resources.displayMetrics, first = true)
         runCatching { w.addView(v, p) }.onSuccess {
-            view = v; owner = o; lp = p; wm = w
+            view = v; owner = o; lp = p; wm = w; host = svc
             updateBounds()
+            // Turning the phone changes the screen's size: keep the window on screen, and keep the area where
+            // Claude's taps are refused where the window really is.
+            val cb = object : android.content.ComponentCallbacks {
+                override fun onConfigurationChanged(c: android.content.res.Configuration) { main.post { refit() } }
+                @Deprecated("Deprecated in Java") override fun onLowMemory() {}
+            }
+            svc.registerComponentCallbacks(cb)
+            rotation = cb
         }.onFailure { o.stop() }
+    }
+
+    private fun refit() {
+        val v = view ?: return
+        val p = lp ?: return
+        place(p, size.value, v.resources.displayMetrics, first = true)
+        runCatching { wm?.updateViewLayout(v, p) }
+        updateBounds()
+        AgentHub.windowChanged()
     }
 
     private fun remove() {
         val v = view ?: return
         runCatching { wm?.removeViewImmediate(v) }
+        forget()
+        // The next agents start with the small window: the big one takes the keyboard from the user's app.
+        size.value = Size.SMALL
+    }
+
+    /** Drops the window's state (after it was removed, or after it vanished with the service). */
+    private fun forget() {
+        view?.let { v -> if (v.isAttachedToWindow) runCatching { wm?.removeViewImmediate(v) } }
+        rotation?.let { cb -> runCatching { host?.unregisterComponentCallbacks(cb) } }
         owner?.stop()
-        view = null; owner = null; lp = null; wm = null
+        view = null; owner = null; lp = null; wm = null; host = null; rotation = null
         bounds = null
     }
 
@@ -485,6 +525,8 @@ private fun Composer(agents: List<AgentHub.AgentUi>) {
     var target by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
     var sent by remember { mutableStateOf<String?>(null) }
+    // The agent picked here stopped: send to all again, not to no one.
+    if (target != null && agents.none { it.name == target }) target = null
     Column(Modifier.fillMaxWidth().background(cs.surfaceContainer).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             (listOf<String?>(null) + agents.map { it.name }).forEach { n ->
@@ -507,9 +549,9 @@ private fun Composer(agents: List<AgentHub.AgentUi>) {
             }
             Answer("Send", cs.primary, cs.onPrimary, Modifier.width(72.dp)) {
                 if (text.isNotBlank()) {
-                    AgentHub.send(target, text)
-                    sent = "Sent to ${target ?: "all agents"}. They see it with their next step."
-                    text = ""
+                    val got = AgentHub.send(target, text)
+                    sent = if (got == 0) "No agent got it: ${target ?: "the agents"} stopped." else "Sent to ${target ?: "all agents"}. They see it with their next step."
+                    if (got > 0) text = ""
                 }
             }
         }

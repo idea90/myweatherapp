@@ -9,6 +9,7 @@ class PhoneA11yService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        dev.phonemcp.agent.AgentWindow.serviceChanged()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -19,11 +20,13 @@ class PhoneA11yService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         if (instance === this) instance = null
+        dev.phonemcp.agent.AgentWindow.serviceChanged()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        dev.phonemcp.agent.AgentWindow.serviceChanged()
         super.onDestroy()
     }
 
