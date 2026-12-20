@@ -143,10 +143,18 @@ class PhoneDevice(private val context: Context) {
     /** UI elements, from the accessibility service when it runs (fast, any display), else uiautomator (main display). */
     suspend fun uiTree(display: Int = 0): List<UiNode> = withContext(Dispatchers.IO) {
         val nodes = if (A11y.connected) {
-            runCatching { A11y.uiTree(display, floating(display).pkgs) }.getOrElse { e ->
+            var got = runCatching { A11y.uiTree(display, floating(display).pkgs) }.getOrElse { e ->
                 if (display != 0) throw e
                 dumpTree()
             }
+            // A second screen's window list can lag behind (Android updates it lazily, more so with
+            // several screens): read again a few times before calling it empty.
+            var tries = 0
+            while (got.isEmpty() && display != 0 && tries++ < 4) {
+                kotlinx.coroutines.delay(250)
+                got = runCatching { A11y.uiTree(display, emptySet()) }.getOrDefault(emptyList())
+            }
+            got
         } else {
             if (display != 0) throw IllegalStateException("The background screen needs Phone MCP's accessibility service, which isn't running.")
             dumpTree()
@@ -260,8 +268,15 @@ class PhoneDevice(private val context: Context) {
             ?: throw IllegalArgumentException("no launchable app with package '$pkg' (use list_apps)")
         // On the background screen, ask for full screen: with desktop/freeform windowing on, Android
         // otherwise opens the app as a small floating window there (seen on crDroid).
-        val where = if (display == 0) "" else "--display $display --windowingMode 1 "
-        check(Shell.exec("am start $where-n ${Shell.quote(component.flattenToString())}"))
+        if (display == 0) { check(Shell.exec("am start -n ${Shell.quote(component.flattenToString())}")); return }
+        // Already in front there: nothing to do (a second launch would stack another copy).
+        if (runCatching { foregroundPackage(display) }.getOrNull() == pkg) return
+        // On a second screen, start a fresh copy of the app in its own task (NEW_TASK | MULTIPLE_TASK)
+        // from its launcher entry. Otherwise Android moves the app's existing task over from the main
+        // screen or another agent's: that takes the user's own Chrome tab, can leave the app stuck on its
+        // splash screen, and opens whatever page was last on top (Play Store's Play Protect page).
+        check(Shell.exec("am start --display $display --windowingMode 1 -f 0x18000000 -a android.intent.action.MAIN " +
+            "-c android.intent.category.LAUNCHER -n ${Shell.quote(component.flattenToString())}"))
     }
 
     fun appLabel(pkg: String): String = runCatching {

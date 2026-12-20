@@ -190,6 +190,7 @@ object AgentWindow {
         place(p, s, v.resources.displayMetrics)
         runCatching { wm?.updateViewLayout(v, p) }
         updateBounds()
+        AgentHub.windowChanged()
     }
 
     fun moveBy(dx: Float, dy: Float) {
@@ -244,7 +245,7 @@ private fun AgentsPanel() {
     val radius by animateDpAsState(if (size == AgentWindow.Size.BIG) 34.dp else 28.dp, Bounce, label = "r")
 
     Box(Modifier.fillMaxSize()) {
-        Glow(radius, agents.map { agentColor(it.index).first })
+        Glow(radius, agents.map { agentColor(it.index).first }, moving = agents.any { it.status != null })
         Column(Modifier.fillMaxSize().padding(5.dp).clip(RoundedCornerShape(radius)).background(cs.surfaceContainerLow)) {
             TitleBar(agents, size)
             val visible = if (size == AgentWindow.Size.MINI) emptyList() else agents.filter { !it.hidden }
@@ -271,8 +272,12 @@ private fun AgentsPanel() {
 
 /** The moving glow around the window, in the agents' colours: it shows the window is Claude's. */
 @Composable
-private fun Glow(radius: Dp, colors: List<Color>) {
-    val spin by rememberInfiniteTransition(label = "glow").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "spin")
+private fun Glow(radius: Dp, colors: List<Color>, moving: Boolean) {
+    // Turns while an agent is acting, holds still between steps (a still glow costs nothing to draw).
+    val spin = if (moving) {
+        val turning by rememberInfiniteTransition(label = "glow").animateFloat(0f, 360f, infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart), label = "spin")
+        turning
+    } else 0f
     val cs = MaterialTheme.colorScheme
     val stops = (if (colors.isEmpty()) listOf(cs.primary, cs.tertiary) else colors).let { it + it.first() }
     Canvas(Modifier.fillMaxSize()) {
@@ -407,7 +412,10 @@ private fun Screen(a: AgentHub.AgentUi, color: Color) {
         val ratio = AgentHub.WIDTH / AgentHub.HEIGHT.toFloat()
         val w = minOf(maxWidth, maxHeight * ratio); val h = w / ratio
         Box(Modifier.size(w, h).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHighest)) {
-            a.preview?.let { Image(it.asImageBitmap(), contentDescription = "${a.name}'s screen", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+            a.preview?.let { bmp ->
+                val img = remember(bmp) { bmp.asImageBitmap() }
+                Image(img, contentDescription = "${a.name}'s screen", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            }
             Cursor(a.cursor, color)
         }
     }

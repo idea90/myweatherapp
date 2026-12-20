@@ -111,9 +111,13 @@ object A11y {
     fun uiTree(displayId: Int, skip: Set<String> = emptySet()): List<UiNode> {
         val service = requireService()
         val nodes = ArrayList<UiNode>()
+        // On a second screen nobody looks at (an agent's, the background screen) apps often report their
+        // views as not visible to the user, since that screen never has focus. There, anything drawn
+        // inside the screen counts.
+        val area = if (displayId == 0) null else Rect(0, 0, SECOND_W, SECOND_H)
         for ((_, root) in usableWindows(service, displayId, skip)) {
             try {
-                walk(root, nodes)
+                walk(root, nodes, area)
             } finally {
                 @Suppress("DEPRECATION") root.recycle()
             }
@@ -122,14 +126,18 @@ object A11y {
         return nodes
     }
 
-    private fun walk(node: AccessibilityNodeInfo, out: MutableList<UiNode>) {
+    private const val SECOND_W = 720
+    private const val SECOND_H = 1600
+
+    private fun walk(node: AccessibilityNodeInfo, out: MutableList<UiNode>, area: Rect? = null) {
         if (out.size >= MAX_NODES) return
-        if (node.isVisibleToUser) addNode(node, out)
+        val visible = node.isVisibleToUser || (area != null && Rect().also { node.getBoundsInScreen(it) }.let { r -> Rect.intersects(r, area) && !r.isEmpty })
+        if (visible) addNode(node, out)
         for (i in 0 until node.childCount) {
             if (out.size >= MAX_NODES) return
             val child = node.getChild(i) ?: continue
             try {
-                walk(child, out)
+                walk(child, out, area)
             } finally {
                 @Suppress("DEPRECATION") child.recycle()
             }

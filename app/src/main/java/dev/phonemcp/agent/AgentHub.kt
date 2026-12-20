@@ -55,7 +55,13 @@ object AgentHub {
 
     private class Agent(val name: String, val index: Int, val display: VirtualDisplay, val reader: ImageReader, val thread: HandlerThread) {
         val displayId: Int get() = display.display.displayId
+        val handler = Handler(thread.looper)
         val lock = Any()
+        /** The newest frame not yet copied (frames are copied at most every [intervalFor]). */
+        var pending: android.media.Image? = null
+        var scheduled = false
+        /** A screenshot is waiting: copy the next frame at once. */
+        @Volatile var wantFull = false
         var wide: Bitmap? = null
         var tmp: ByteBuffer? = null
         @Volatile var hasFrame = false
@@ -100,7 +106,7 @@ object AgentHub {
         }
 
         val index = (0 until MAX).first { i -> agents.values.none { it.index == i } }
-        val reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2)
+        val reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 3)
         val thread = HandlerThread("agent-$clean").apply { start() }
         val dm = context.getSystemService(DisplayManager::class.java)
         val base = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
@@ -113,7 +119,7 @@ object AgentHub {
             throw IllegalStateException("Android didn't create a screen for the agent.")
         }
         val agent = Agent(clean, index, display, reader, thread)
-        reader.setOnImageAvailableListener({ r -> onFrame(agent, r) }, Handler(thread.looper))
+        reader.setOnImageAvailableListener({ r -> onFrame(agent, r) }, agent.handler)
         agents[key(clean)] = agent
         publish()
         agent.displayId
@@ -136,6 +142,8 @@ object AgentHub {
     }
 
     private fun release(a: Agent) {
+        a.handler.removeCallbacksAndMessages(null)
+        a.handler.post { synchronized(a.lock) { runCatching { a.pending?.close() }; a.pending = null } }
         runCatching { a.display.release() }
         runCatching { a.reader.close() }
         a.thread.quitSafely()
@@ -151,15 +159,32 @@ object AgentHub {
 
     // ---------- frames ----------
 
+    /**
+     * Frames come as fast as the agent's app draws. Copying each one (and scaling it for the pane) is
+     * what made the phone stutter with two agents, so only the newest frame is kept, and it is copied
+     * every 250 ms while its pane is on screen, every 1.5 s while hidden, and at once for a screenshot.
+     */
     private fun onFrame(a: Agent, r: ImageReader) {
         val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return
-        try {
-            val now = SystemClock.uptimeMillis()
-            if (now - a.lastCopy < 100) return
-            a.lastCopy = now
-            val plane = img.planes[0]
-            val rowPx = plane.rowStride / plane.pixelStride
-            synchronized(a.lock) {
+        synchronized(a.lock) { runCatching { a.pending?.close() }; a.pending = img }
+        val due = a.lastCopy + intervalFor(a)
+        if (a.wantFull || SystemClock.uptimeMillis() >= due) process(a)
+        else if (!a.scheduled) { a.scheduled = true; a.handler.postAtTime({ a.scheduled = false; process(a) }, due) }
+    }
+
+    private fun shown(a: Agent) = !a.hidden && AgentWindow.size.value != AgentWindow.Size.MINI && AgentWindow.bounds != null
+
+    private fun intervalFor(a: Agent) = if (shown(a)) 250L else 1_500L
+
+    private fun process(a: Agent) {
+        synchronized(a.lock) {
+            val img = a.pending ?: return
+            a.pending = null
+            try {
+                val now = SystemClock.uptimeMillis()
+                a.lastCopy = now
+                val plane = img.planes[0]
+                val rowPx = plane.rowStride / plane.pixelStride
                 var wide = a.wide
                 if (wide == null || wide.width != rowPx) { wide = Bitmap.createBitmap(rowPx, HEIGHT, Bitmap.Config.ARGB_8888); a.wide = wide }
                 val need = rowPx * HEIGHT * 4
@@ -173,29 +198,36 @@ object AgentHub {
                 tmp.rewind()
                 wide.copyPixelsFromBuffer(tmp)
                 a.hasFrame = true
-                if (now - a.lastPreview >= 250) {
-                    a.lastPreview = now
+                a.wantFull = false
+                if (shown(a)) {
                     val p = Bitmap.createBitmap(PREVIEW_W, PREVIEW_H, Bitmap.Config.ARGB_8888)
                     Canvas(p).drawBitmap(wide, Rect(0, 0, WIDTH, HEIGHT), Rect(0, 0, PREVIEW_W, PREVIEW_H), previewPaint)
                     a.preview = p
                     publish()
                 }
+            } catch (_: Throwable) {
+            } finally {
+                runCatching { img.close() }
             }
-        } catch (_: Throwable) {
-        } finally {
-            img.close()
         }
     }
 
-    private const val PREVIEW_W = 360
-    private const val PREVIEW_H = 800
+    private const val PREVIEW_W = 270
+    private const val PREVIEW_H = 600
     private val previewPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     /** A copy of the agent's screen as it is now, at full size. Black until something has drawn on it. */
     suspend fun capture(displayId: Int): Bitmap {
         val a = agents.values.firstOrNull { it.displayId == displayId } ?: throw IllegalStateException("That agent's screen is gone.")
-        val deadline = SystemClock.uptimeMillis() + 1_500
-        while (!a.hasFrame && SystemClock.uptimeMillis() < deadline) delay(100)
+        // Copy the newest frame now, if one is waiting (a still screen sends none, and the last copy is current).
+        val asked = SystemClock.uptimeMillis()
+        a.wantFull = true
+        a.handler.post { process(a) }
+        val deadline = asked + 1_500
+        while ((!a.hasFrame || a.lastCopy < asked) && SystemClock.uptimeMillis() < deadline) {
+            delay(50)
+            if (a.hasFrame && a.pending == null && SystemClock.uptimeMillis() - asked > 200) break
+        }
         synchronized(a.lock) {
             val wide = a.wide
             if (!a.hasFrame || wide == null) return Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF000000.toInt()) }
@@ -221,8 +253,23 @@ object AgentHub {
     fun setHidden(name: String, hidden: Boolean) {
         val a = agents[key(name)] ?: return
         a.hidden = hidden
+        // Coming back into view: show its screen as it is now, not as it was when hidden.
+        if (!hidden) a.handler.post { a.lastCopy = 0; if (a.pending != null) process(a) else refreshPreview(a) }
         publish()
     }
+
+    /** Remakes the pane picture from the last copy (when a pane comes back and the screen hasn't changed since). */
+    private fun refreshPreview(a: Agent) = synchronized(a.lock) {
+        val wide = a.wide ?: return@synchronized
+        if (!a.hasFrame || !shown(a)) return@synchronized
+        val p = Bitmap.createBitmap(PREVIEW_W, PREVIEW_H, Bitmap.Config.ARGB_8888)
+        Canvas(p).drawBitmap(wide, Rect(0, 0, WIDTH, HEIGHT), Rect(0, 0, PREVIEW_W, PREVIEW_H), previewPaint)
+        a.preview = p
+        publish()
+    }
+
+    /** The agents window changed size (folded or opened): refresh pictures that may be out of date. */
+    fun windowChanged() { agents.values.forEach { a -> a.handler.post { refreshPreview(a) } } }
 
     /** A message from the user, delivered with the agent's next tool result. [to] null: every agent. */
     fun send(to: String?, text: String) {
