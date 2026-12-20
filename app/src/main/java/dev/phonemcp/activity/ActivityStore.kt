@@ -38,7 +38,11 @@ class ActivityStore(
         val line = buildJsonObject {
             put("id", id); put("tool", tool); put("ok", ok); put("ms", millis); put("at", at); put("summary", summary.take(200))
         }.toString()
-        log.appendText(line + "\n")
+        // After a write cut short (power loss), start on a new line, so this entry isn't joined to the broken one.
+        val needsBreak = log.length() > 0 && runCatching {
+            java.io.RandomAccessFile(log, "r").use { f -> f.seek(f.length() - 1); f.read() != '\n'.code }
+        }.getOrDefault(false)
+        log.appendText((if (needsBreak) "\n" else "") + line + "\n")
         lines++
         if (lines > maxEntries + maxEntries / 5) trim()
         return id

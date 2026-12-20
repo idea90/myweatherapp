@@ -83,7 +83,9 @@ object Approvals {
         val app = context.applicationContext
         appContext = app
         val agent = kotlin.coroutines.coroutineContext[dev.phonemcp.agent.AgentCall]?.name
-        val key = sessionKey ?: (title + "\n" + detail)
+        // Each agent gets its own prompt: one "Allow once" must not also let another agent (on a screen the
+        // user can't see) go ahead with the same request.
+        val key = (sessionKey ?: (title + "\n" + detail)) + "\u0001" + (agent ?: "")
         val now = SystemClock.elapsedRealtime()
         var created = false
         val entry: Entry

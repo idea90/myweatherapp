@@ -203,7 +203,7 @@ private fun HomeScreen(onOpen: (String) -> Unit) {
             val scope = rememberCoroutineScope()
             var loggedOut by remember { mutableStateOf(false) }
             ListRow(if (loggedOut) "Logged out of Tailscale" else "Log out of Tailscale", enabled = !running && !loggedOut,
-                onClick = { scope.launch { FunnelTunnel.logout(ctx); loggedOut = true } })
+                onClick = { scope.launch { if (runCatching { FunnelTunnel.logout(ctx) }.isSuccess) loggedOut = true } })
         }
 
         var signIn by remember { mutableStateOf(prefs.signIn) }
@@ -274,7 +274,7 @@ private fun HomeScreen(onOpen: (String) -> Unit) {
         ListRow("Notifications", "Let Claude read, open and clear them") {
             PlainSwitch(notif, { on ->
                 notif = on; prefs.notificationsAllowed = on; AppState.notificationsAllowed = on
-                if (running) scope.launch { if (on) Notifications.ensureAccess(ctx) else Notifications.revokeAccess() }
+                if (running) scope.launch { runCatching { if (on) Notifications.ensureAccess(ctx) else Notifications.revokeAccess() } }
             })
         }
 

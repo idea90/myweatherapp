@@ -131,9 +131,16 @@ object ControlBorder {
         main.post { appContext = null }
     }
 
+    /** The context the overlay was added through: when the accessibility service restarts, its windows go with it. */
+    private var host: Context? = null
+
     private fun ensureShown(): Boolean {
-        if (view != null) return true
         val a11y = PhoneA11yService.instance
+        if (view != null) {
+            // Still on screen, and through the service that is running now: keep it. Otherwise add it again.
+            if (view?.isAttachedToWindow == true && host === (a11y ?: appContext)) return true
+            removeNow()
+        }
         val ctx: Context = a11y ?: appContext ?: return false
         val trusted = a11y != null
         val wm = ctx.getSystemService(WindowManager::class.java)
@@ -152,7 +159,7 @@ object ControlBorder {
         }
         val v = BorderView(ctx)
         return runCatching { wm.addView(v, lp) }.fold(
-            onSuccess = { view = v; windowManager = wm; true },
+            onSuccess = { view = v; windowManager = wm; host = ctx; true },
             onFailure = { false },
         )
     }
@@ -163,6 +170,7 @@ object ControlBorder {
         runCatching { windowManager?.removeViewImmediate(v) }
         view = null
         windowManager = null
+        host = null
     }
 
     /**

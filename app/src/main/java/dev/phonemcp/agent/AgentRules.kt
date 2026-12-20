@@ -13,6 +13,20 @@ object AgentRules {
      * Whether `dumpsys activity activities` lists a task of [pkg] on [display]. A task line names its app
      * as `A=<uid>:<affinity>` or `I=<component>`; the package must match whole (Chrome is not Chrome Beta).
      */
+    /** The app of the top task on [display] in `dumpsys activity activities`, or null if there is none. */
+    fun topTask(dump: String, display: Int): String? {
+        val displayRe = Regex("""^Display #$display(?!\d)""")
+        var here = false
+        for (raw in dump.lines()) {
+            val line = raw.trim()
+            if (line.startsWith("Display #")) { if (here) return null; here = displayRe.containsMatchIn(line); continue }
+            if (!here || !line.startsWith("* Task{")) continue
+            Regex("""(?:^|[\s{])I=([\w.]+)/""").find(line)?.let { return it.groupValues[1] }
+            Regex("""(?:^|[\s{])A=(?:\d+:)?([\w.]+)""").find(line)?.let { return it.groupValues[1] }
+        }
+        return null
+    }
+
     fun hasTask(dump: String, display: Int, pkg: String): Boolean {
         val pkgRe = Regex("""(?:^|[\s{])[AI]=(?:\d+:)?${Regex.escape(pkg)}(?![\w.])""")
         val displayRe = Regex("""^Display #$display(?!\d)""")

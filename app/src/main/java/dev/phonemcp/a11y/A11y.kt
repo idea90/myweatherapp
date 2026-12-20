@@ -369,6 +369,9 @@ object A11y {
 
     enum class TypeResult { TYPED, TYPED_NO_ENTER, NO_FIELD, PASSWORD, FAILED }
 
+    /** Whether the focused text field on [displayId] is a password field, or null when no field is focused. */
+    fun focusedIsPassword(displayId: Int): Boolean? = find(displayId, emptySet()) { it.isEditable && it.isFocused }?.isPassword
+
     /** Adds [text] to the focused field of the usable windows, without the keyboard. */
     fun typeInto(displayId: Int, skip: Set<String>, text: String, submit: Boolean): TypeResult {
         val field = find(displayId, skip) { it.isEditable && it.isFocused }
@@ -383,15 +386,20 @@ object A11y {
         return if (field.actionList.any { it.id == enter.id } && field.performAction(enter.id)) TypeResult.TYPED else TypeResult.TYPED_NO_ENTER
     }
 
-    suspend fun waitForText(text: String, displayId: Int, timeoutMs: Long): UiNode? {
-        fun find(): UiNode? = uiTree(displayId).firstOrNull { it.label.contains(text, ignoreCase = true) }
+    /**
+     * Waits for text on [displayId], skipping the user's floating windows ([skip]). Each read is bounded, so
+     * a stuck app can't hold the wait past its timeout; it gives up early when [stop] says so (a pause).
+     */
+    suspend fun waitForText(text: String, displayId: Int, timeoutMs: Long, skip: Set<String> = emptySet(), stop: () -> Boolean = { false }): UiNode? {
+        suspend fun find(): UiNode? = bounded(2_500) { runCatching { uiTree(displayId, skip) }.getOrNull() }
+            ?.firstOrNull { it.label.contains(text, ignoreCase = true) }
         find()?.let { return it }
         return withTimeoutOrNull(timeoutMs) {
-            while (true) {
+            while (!stop()) {
                 withTimeoutOrNull(500) { PhoneA11yService.events.first() }
                 find()?.let { return@withTimeoutOrNull it }
             }
-            @Suppress("UNREACHABLE_CODE") null
+            null
         }
     }
 }

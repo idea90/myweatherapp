@@ -50,3 +50,21 @@ class AgentRulesTest {
         assertEquals(listOf("reader", "shopper", "tester"), AgentRules.idle(now, used, emptyMap(), limit = 0))
     }
 }
+
+class TopTaskTest {
+    private val dump = """
+        Display #0 (activities from top to bottom):
+          * Task{a1 #41 type=standard A=10123:com.android.chrome U=0 visible=true}
+        Display #3 (activities from top to bottom):
+          * Task{b1 #57 type=standard I=com.bank.app/.Main U=0 visible=true}
+          * Task{b2 #58 type=standard A=10124:com.lazada.android U=0 visible=false}
+        Display #4 (activities from top to bottom):
+    """.trimIndent()
+
+    @Test fun readsTheTopAppOfAScreen() {
+        assertEquals("com.android.chrome", AgentRules.topTask(dump, 0))
+        assertEquals("com.bank.app", AgentRules.topTask(dump, 3))
+        assertEquals(null, AgentRules.topTask(dump, 4))
+        assertEquals(null, AgentRules.topTask(dump, 9))
+    }
+}

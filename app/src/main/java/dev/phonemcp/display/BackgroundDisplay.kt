@@ -30,6 +30,7 @@ object BackgroundDisplay {
     private var savedOverlay: String? = null
     private var savedResizable: String? = null
     private var savedDesktop: String? = null
+    private var captured = false
 
     val isOn get() = displayId != null
 
@@ -39,9 +40,14 @@ object BackgroundDisplay {
         displayId?.let { id -> if (dm.getDisplay(id) != null) return@withLock id }
 
         val before = dm.displays.map { it.displayId }.toSet()
-        savedOverlay = getGlobal("overlay_display_devices")
-        savedResizable = getGlobal("force_resizable_activities")
-        savedDesktop = getGlobal(DESKTOP_MODE)
+        // Read the user's values only when none are kept from an earlier start that failed half way:
+        // otherwise Phone MCP's own values would be taken for theirs, and theirs would be lost.
+        if (!captured) {
+            captured = true
+            savedOverlay = getGlobal("overlay_display_devices")
+            savedResizable = getGlobal("force_resizable_activities")
+            savedDesktop = getGlobal(DESKTOP_MODE)
+        }
         // With "Force desktop mode on external displays" on, Android treats this display as a desktop:
         // a taskbar, and apps open as small floating windows. Turned off while the display exists, so
         // apps fill it; the user's own value comes back on stop.
@@ -64,7 +70,7 @@ object BackgroundDisplay {
     }
 
     suspend fun stop() = lock.withLock {
-        if (displayId == null && savedOverlay == null && savedResizable == null && savedDesktop == null) return@withLock
+        if (displayId == null && !captured) return@withLock
         restoreLocked()
     }
 
@@ -77,6 +83,7 @@ object BackgroundDisplay {
         savedOverlay = null
         savedResizable = null
         savedDesktop = null
+        captured = false
     }
 
     private suspend fun getGlobal(name: String): String? {

@@ -64,14 +64,27 @@ class McpService : Service() {
         /** How long the screen stays on after Claude's last tool call. */
         private const val SCREEN_ON_MS = 2 * 60_000L
 
+        /** The last stop's cleanup (it runs in the background): a new start waits for it, so it can't undo the start. */
+        @Volatile private var teardown: kotlinx.coroutines.Job? = null
+
         fun send(context: Context, action: String) {
             val i = Intent(context, McpService::class.java).setAction(action)
             if (action == ACTION_START) context.startForegroundService(i) else context.startService(i)
         }
     }
 
-    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** A failure in one of the service's jobs is reported, not allowed to crash the app. */
+    private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.Default +
+        kotlinx.coroutines.CoroutineExceptionHandler { _, e -> AppState.addTunnelLog("Phone MCP: ${e.javaClass.simpleName}: ${e.message}") })
+
+    private var scope = newScope()
     private var server: HttpServer? = null
+    /** A start is under way (it can take a while at the root or Shizuku prompt): a second start waits for it. */
+    @Volatile private var starting = false
+    /** The extras (accessibility, notification access, border, Shizuku) were switched on and need undoing. */
+    @Volatile private var extrasOn = false
+    /** The service is serving or starting: notifications are only posted then. */
+    @Volatile private var live = false
     private var tunnel: Tunnel? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var lastActivity = System.currentTimeMillis()
@@ -101,12 +114,15 @@ class McpService : Service() {
     }
 
     private fun startServer() {
-        if (server != null) return
+        if (server != null || starting) return
+        starting = true
+        live = true
         createChannel()
         startForeground(NOTIF_ID, buildNotification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         AppState.update { it.copy(phase = Phase.STARTING, status = "Checking access…", url = null, action = null, tunnelLog = emptyList(), paused = false, autoPaused = false, takeover = false, backend = null) }
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope = newScope()
         scope.launch {
+            teardown?.join()
             val prefs = Prefs(this@McpService)
             Shell.init(this@McpService)
             val backend = pickBackend(prefs.backendChoice) ?: return@launch
@@ -151,12 +167,17 @@ class McpService : Service() {
             val http = HttpServer(port, { prefs.secret }, handler, onRequest = { lastActivity = System.currentTimeMillis() },
                 oauth = oauth, publicBase = { publicBase }, onAuthorize = { req -> oauth?.let { askSignIn(it, req) } })
             try {
+                // Stop pressed while starting: don't open a server for a service that is gone.
+                if (!isActive) return@launch
                 http.start()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 fail("Server failed to start on port $port: ${e.message}")
                 return@launch
             }
             server = http
+            starting = false
             acquireWakeLock()
             val path = if (signIn) "/mcp" else Secrets.endpointPath(prefs.secret)
 
@@ -248,8 +269,11 @@ class McpService : Service() {
         scope.launch {
             val code = req.pairingCode.chunked(3).joinToString(" ")
             val title = "Let a connector sign in?"
-            val detail = "An app calling itself \"${req.clientName.take(60)}\" wants to control this phone through Phone MCP.\n\n" +
-                "Allow it only if you just added Phone MCP in Claude and your browser shows the code $code."
+            // The app's name is whatever it says; where it sends the sign-in is what tells Claude from a look-alike.
+            val host = runCatching { java.net.URI(req.redirectUri).host }.getOrNull() ?: req.redirectUri.take(60)
+            val detail = "An app calling itself \"${req.clientName.take(60)}\" wants to control this phone through Phone MCP. " +
+                "It signs in at $host.\n\n" +
+                "Allow it only if you just added Phone MCP in Claude, $host is Claude's (claude.ai), and your browser shows the code $code."
             val deadline = System.currentTimeMillis() + OAuthServer.REQUEST_TTL_MS
             while (isActive && System.currentTimeMillis() < deadline) {
                 val d = Approvals.request(this@McpService, title, detail, null, waitMs = 25_000) ?: continue
@@ -340,6 +364,7 @@ class McpService : Service() {
      * tools that need it say so and the rest keep working.
      */
     private suspend fun enableExtras(prefs: Prefs) {
+        extrasOn = true
         // Lets the approval prompt open over other apps (Android blocks background activity starts otherwise).
         Shell.exec("appops set $packageName SYSTEM_ALERT_WINDOW allow")
         Shell.exec("pm grant $packageName android.permission.POST_NOTIFICATIONS")
@@ -350,7 +375,7 @@ class McpService : Service() {
         ControlBorder.statusEnabled = prefs.statusLabel
         ControlBorder.cursorEnabled = prefs.cursor
         dev.phonemcp.agent.AgentHub.paneFps = prefs.agentPaneFps
-        runCatching { dev.phonemcp.agent.AgentHub.recover(this) }
+        try { dev.phonemcp.agent.AgentHub.recover(this) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
         ControlBorder.attach(this)
     }
 
@@ -358,7 +383,7 @@ class McpService : Service() {
     private fun disableExtras() {
         Approvals.clearSession()
         ControlBorder.detach()
-        CoroutineScope(Dispatchers.IO).launch {
+        teardown = CoroutineScope(Dispatchers.IO).launch {
             withContext(NonCancellable) {
                 runCatching { BackgroundDisplay.stop() }
                 runCatching { dev.phonemcp.agent.AgentHub.stopAll() }
@@ -435,11 +460,13 @@ class McpService : Service() {
     }
 
     private fun cleanup() {
-        val wasRunning = server != null
+        live = false
+        starting = false
         takeoverWatcher?.stop(); takeoverWatcher = null
         tunnel?.stop(); tunnel = null
         server?.stop(); server = null
-        if (wasRunning) disableExtras()
+        // Also after a start that failed part way: what it switched on must not stay on.
+        if (extrasOn) { extrasOn = false; disableExtras() }
         scope.cancel()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -466,6 +493,8 @@ class McpService : Service() {
     }
 
     private fun notifyNow() {
+        // Late tunnel output after a stop must not bring back a notification with no server behind it.
+        if (!live) return
         val s = AppState.ui.value
         val text = when {
             s.takeover -> "You touched the screen, so Claude paused. Tap Resume to hand control back"

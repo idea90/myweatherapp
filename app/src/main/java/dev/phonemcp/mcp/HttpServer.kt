@@ -67,10 +67,19 @@ class HttpServer(
         serveMcp(call)
     }
 
+    /** Refuses a body bigger than [max] bytes (by its declared length), so one request can't use up the memory. */
+    private suspend fun tooBig(call: ApplicationCall, max: Long): Boolean {
+        val len = call.request.headers["Content-Length"]?.toLongOrNull() ?: return false
+        if (len <= max) return false
+        call.respondText("""{"error":"too_large"}""", ContentType.Application.Json, HttpStatusCode.PayloadTooLarge)
+        return true
+    }
+
     private suspend fun serveMcp(call: ApplicationCall) {
         onRequest()
         when (call.request.httpMethod) {
             HttpMethod.Post -> {
+                if (tooBig(call, 8L * 1024 * 1024)) return
                 val reply = handler.handlePost(call.receiveText(), call.request.headers["MCP-Protocol-Version"])
                 if (reply.body == null) call.respond(HttpStatusCode.fromValue(reply.status), "")
                 else call.respondText(reply.body, ContentType.Application.Json, HttpStatusCode.fromValue(reply.status))
@@ -110,7 +119,7 @@ class HttpServer(
                 reply(call, o.protectedResourceMetadata(base))
             method == HttpMethod.Get && path == "/.well-known/oauth-authorization-server" ->
                 reply(call, o.authorizationServerMetadata(base))
-            method == HttpMethod.Post && path == "/register" -> reply(call, o.register(call.receiveText()))
+            method == HttpMethod.Post && path == "/register" -> { if (tooBig(call, 64 * 1024)) return; reply(call, o.register(call.receiveText())) }
             method == HttpMethod.Get && path == "/authorize" -> {
                 val q = call.request.queryParameters.entries().associate { it.key to it.value.firstOrNull().orEmpty() }
                 when (val r = o.authorize(q)) {
@@ -132,7 +141,7 @@ class HttpServer(
                 }.toString()
                 reply(call, OAuthReply(200, body))
             }
-            method == HttpMethod.Post && path == "/token" -> reply(call, o.token(OAuthServer.parseForm(call.receiveText())))
+            method == HttpMethod.Post && path == "/token" -> { if (tooBig(call, 64 * 1024)) return; reply(call, o.token(OAuthServer.parseForm(call.receiveText()))) }
             path == "/mcp" -> {
                 if (!o.validate(call.request.headers["Authorization"])) {
                     call.response.header("WWW-Authenticate", o.challenge(base))

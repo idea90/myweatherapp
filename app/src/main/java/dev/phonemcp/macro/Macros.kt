@@ -140,13 +140,16 @@ class MacroStore(private val dir: File) {
     fun save(m: Macro) {
         require(MacroJson.validName(m.name)) { "invalid macro name" }
         dir.mkdirs()
+        // "a b" and "a_b" share a file name: never let one silently replace the other.
+        val other = file(m.name).takeIf { it.exists() }?.let { runCatching { MacroJson.decode(it.readText()).name }.getOrNull() }
+        require(other == null || other == m.name) { "a macro named \"$other\" already uses that name; pick another" }
         val tmp = File(dir, ".tmp-${System.nanoTime()}")
         tmp.writeText(MacroJson.encode(m))
         if (!tmp.renameTo(file(m.name))) { file(m.name).writeText(tmp.readText()); tmp.delete() }
     }
 
     fun load(name: String): Macro? = file(name).takeIf { MacroJson.validName(name) && it.exists() }?.let {
-        runCatching { MacroJson.decode(it.readText()) }.getOrNull()
+        runCatching { MacroJson.decode(it.readText()) }.getOrNull()?.takeIf { m -> m.name == name }
     }
 
     fun list(): List<Macro> = (dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: emptyArray())

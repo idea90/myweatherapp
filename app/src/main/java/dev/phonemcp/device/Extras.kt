@@ -33,8 +33,9 @@ object FilePaths {
         }
         val rest = canonical.removePrefix(root).trimStart('/')
         val first = rest.split('/')
-        if (first.size >= 2 && first[0] == "Android" && first[1] in setOf("data", "obb", "media"))
-            return "Android/${first[1]} holds other apps' private files, so Phone MCP doesn't open it."
+        if (first.size >= 2 && first[0].equals("Android", ignoreCase = true) && first[1].lowercase() in setOf("data", "obb", "media"))
+            // Shared storage ignores letter case, so android/DATA is Android/data too.
+            return "Android/${first[1].lowercase()} holds other apps' private files, so Phone MCP doesn't open it."
         return null
     }
 

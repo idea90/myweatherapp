@@ -72,7 +72,8 @@ class PhoneDevice(private val context: Context) {
 
     /** The change-detection frame and, with [thumbnail], a small JPEG of the screen for the activity log, from one capture. */
     suspend fun frameAndThumb(display: Int, thumbnail: Boolean): Pair<Frame, ByteArray?> = withContext(Dispatchers.IO) {
-        val bmp = capture(display)
+        // Masked like screenshots: the activity log's thumbnail must not show the user's floating windows.
+        val bmp = maskFloating(capture(display), display)
         val jpeg = if (!thumbnail) null else {
             val tw = 200
             val th = (tw.toFloat() * bmp.height / bmp.width).roundToInt().coerceAtLeast(1)
@@ -241,7 +242,13 @@ class PhoneDevice(private val context: Context) {
     fun toScreen(v: Number, display: Int = 0): Int = (v.toFloat() / coordScale(display)).roundToInt()
     fun toImage(v: Int, display: Int = 0): Int = (v * coordScale(display)).roundToInt()
 
-    private fun input(display: Int) = if (display == 0) "input" else "input -d $display"
+    private fun input(display: Int): String {
+        // Checked again right before input, not only when the call began: an approval prompt raised by a
+        // parallel call meanwhile must never get Claude's tap.
+        if (display == 0 && dev.phonemcp.policy.Approvals.pending.value != null)
+            throw IllegalStateException("An approval prompt is showing on the phone. Wait for the user to answer it; don't try to tap it.")
+        return if (display == 0) "input" else "input -d $display"
+    }
 
     suspend fun tapScreen(x: Int, y: Int, display: Int = 0) = check(Shell.exec("${input(display)} tap $x $y"))
     suspend fun longPressScreen(x: Int, y: Int, ms: Int, display: Int = 0) = check(Shell.exec("${input(display)} swipe $x $y $x $y $ms"))
@@ -258,12 +265,19 @@ class PhoneDevice(private val context: Context) {
             "typed"
         } else {
             // `input text` cannot send non-ASCII (Lao, emoji, accents). Paste through the clipboard instead.
-            withContext(Dispatchers.Main) {
-                val cm = context.getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(ClipData.newPlainText("Phone MCP", text))
+            // The user's own clipboard is put back afterwards, so typing doesn't wipe what they copied.
+            val cm = context.getSystemService(ClipboardManager::class.java)
+            val before = withContext(Dispatchers.Main) { runCatching { cm.primaryClip }.getOrNull() }
+            withContext(Dispatchers.Main) { cm.setPrimaryClip(ClipData.newPlainText("Phone MCP", text)) }
+            try {
+                kotlinx.coroutines.delay(150)
+                check(Shell.exec("${input(display)} keyevent 279")) // KEYCODE_PASTE
+                kotlinx.coroutines.delay(400)
+            } finally {
+                withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) {
+                    runCatching { if (before != null) cm.setPrimaryClip(before) else cm.clearPrimaryClip() }
+                }
             }
-            kotlinx.coroutines.delay(150)
-            check(Shell.exec("${input(display)} keyevent 279")) // KEYCODE_PASTE
             "pasted via clipboard (non-ASCII text)"
         }
     }
@@ -308,6 +322,13 @@ class PhoneDevice(private val context: Context) {
         // splash screen, and opens whatever page was last on top (Play Store's Play Protect page).
         check(Shell.exec("am start --display $display --windowingMode 1 -f 0x18000000 -a android.intent.action.MAIN " +
             "-c android.intent.category.LAUNCHER -n ${Shell.quote(component.flattenToString())}"))
+    }
+
+    /** The app of the top task on a second screen, from the system's task list (for when accessibility sees nothing). */
+    suspend fun topTaskOn(display: Int): String? {
+        if (display == 0) return null
+        val r = Shell.exec("dumpsys activity activities | grep -E 'Display #|\\* Task\\{'")
+        return dev.phonemcp.agent.AgentRules.topTask(r.output, display)
     }
 
     /** Whether [pkg] has a task on [display], from the system's task list (works even when the app is stuck). */

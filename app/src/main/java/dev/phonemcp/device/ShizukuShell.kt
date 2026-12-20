@@ -97,9 +97,12 @@ object ShizukuShell {
             ShellResult(code, raw.substringAfter('\n', "").trimEnd())
         } catch (e: IllegalStateException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: android.os.DeadObjectException) {
             service = null
             ShellResult(125, "Shizuku connection failed: ${e.message}")
+        } catch (e: Exception) {
+            // Too much output for one reply, or another one-off failure: the service itself is still there.
+            ShellResult(125, "The command failed through Shizuku: ${e.message}")
         }
     }
 

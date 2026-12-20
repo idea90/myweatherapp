@@ -2,6 +2,7 @@ package dev.phonemcp.device
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
@@ -58,13 +59,20 @@ object Shell {
                     val f = File(dir, "out-${System.nanoTime()}.bin")
                     val q = quote(f.absolutePath)
                     try {
-                        RootShell.exec("{ $command\n} >$q 2>/dev/null; chown $appUid:$appUid $q; chmod 600 $q", timeoutMs)
+                        RootShell.exec("${RootShell.wrap(command, timeoutMs)} >$q 2>/dev/null; chown $appUid:$appUid $q; chmod 600 $q", timeoutMs + 2_000)
                         if (!f.exists()) ByteArray(0) else f.inputStream().use { readAtMost(it, maxBytes) }
                     } finally {
                         f.delete()
                     }
                 }
-                Backend.SHIZUKU -> ShizukuShell.open(command).use { readAtMost(it, maxBytes) }
+                Backend.SHIZUKU -> {
+                    // A stuck command would block this read for good: close the stream when time is up.
+                    val input = ShizukuShell.open(command)
+                    val dog = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        kotlinx.coroutines.delay(timeoutMs); runCatching { input.close() }
+                    }
+                    try { input.use { runCatching { readAtMost(it, maxBytes) }.getOrDefault(ByteArray(0)) } } finally { dog.cancel() }
+                }
             }
         }
 

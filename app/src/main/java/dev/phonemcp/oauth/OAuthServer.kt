@@ -84,6 +84,7 @@ class OAuthServer(
         const val MAX_CLIENTS = 50
         const val MAX_PENDING = 2
         const val MAX_AUTHORIZE_PER_HOUR = 10
+        const val MAX_REGISTER_PER_HOUR = 30
         private val json = Json { ignoreUnknownKeys = true }
 
         fun sha256Hex(s: String): String =
@@ -121,6 +122,7 @@ class OAuthServer(
     private val codes = HashMap<String, Code>()
     private val pending = LinkedHashMap<String, Pending>()
     private val recentAuthorize = ArrayDeque<Long>()
+    private val recentRegister = ArrayDeque<Long>()
 
     init { load() }
 
@@ -157,10 +159,22 @@ class OAuthServer(
         if (redirects.isEmpty() || redirects.size > 10) return error(400, "invalid_redirect_uri", "Give one to ten redirect_uris")
         redirects.firstOrNull { !validRedirect(it) }?.let { return error(400, "invalid_redirect_uri", "Not allowed: $it") }
         val name = ((o["client_name"] as? JsonPrimitive)?.contentOrNull ?: "Unnamed app").take(80)
-        val c = Client("pmc_" + randomToken(16), name, redirects, clock())
+        val now = clock()
+        val c = Client("pmc_" + randomToken(16), name, redirects, now)
         synchronized(lock) {
+            // Anyone who finds the address can register: limit how often, and never push out a client that
+            // is signed in (that would sign the user's real connector out).
+            while (recentRegister.isNotEmpty() && now - recentRegister.first() > 60 * 60_000L) recentRegister.removeFirst()
+            if (recentRegister.size >= MAX_REGISTER_PER_HOUR) return error(429, "temporarily_unavailable", "Too many registrations. Try again later.")
+            expireLocked(now)
+            val signedIn = tokens.values.map { it.clientId }.toSet()
+            if (clients.size >= MAX_CLIENTS) {
+                val spare = clients.keys.firstOrNull { it !in signedIn }
+                    ?: return error(429, "temporarily_unavailable", "Too many apps are signed in to Phone MCP.")
+                clients.remove(spare)
+            }
+            recentRegister.addLast(now)
             clients[c.id] = c
-            while (clients.size > MAX_CLIENTS) clients.remove(clients.keys.first())
             save()
         }
         return OAuthReply(201, buildJsonObject {
@@ -193,7 +207,7 @@ class OAuthServer(
         synchronized(lock) {
             expireLocked(now)
             while (recentAuthorize.isNotEmpty() && now - recentAuthorize.first() > 60 * 60_000L) recentAuthorize.removeFirst()
-            if (recentAuthorize.size >= MAX_AUTHORIZE_PER_HOUR || pending.values.count { it.decision == null } >= MAX_PENDING)
+            if (recentAuthorize.size >= MAX_AUTHORIZE_PER_HOUR || pending.values.count { it.decision == null && now - it.request.createdAt <= REQUEST_TTL_MS } >= MAX_PENDING)
                 return fail("temporarily_unavailable", "Too many sign-in attempts. Try again later.")
             recentAuthorize.addLast(now)
             val req = AuthRequest("ar_" + randomToken(16), client.id, client.name, redirect, state, challenge, q["resource"],

@@ -253,7 +253,9 @@ class PhoneTools(
         // An approval prompt is on the main screen: no input there until the user has answered it.
         if (acting && display == 0 && Approvals.pending.value != null)
             return Checked(ToolResult.error("An approval prompt is showing on the phone. Wait for the user to answer it; don't try to tap it."), null)
-        val pkg = device.settledForeground(display, lastForeground[display])
+        // On a second screen accessibility may see no windows at all (an app that hasn't drawn its views yet):
+        // the app is then read from the task list, so a blocked app there is still refused.
+        val pkg = device.settledForeground(display, lastForeground[display]) ?: device.topTaskOn(display)
         pkg?.let { lastForeground[display] = it }
         val error = pkg?.let { appAccess(it, display) }
         if (error == null && display == 0) mainUsed(acting)
@@ -312,7 +314,9 @@ class PhoneTools(
         val job = bg.async {
             delay(AFTER_ACTION_MS)
             runCatching {
-                val (frame, jpeg) = device.frameAndThumb(display, thumb)
+                // No thumbnail of an app Claude may not see: the log is kept on the phone and can be shown later.
+                val allowed = !thumb || device.foregroundPackage(display)?.let { appAccess(it, display, interactive = false) == null } ?: true
+                val (frame, jpeg) = device.frameAndThumb(display, thumb && allowed)
                 if (call != null && jpeg != null) ActivityLog.thumbnail(call.tool, call.startedAt, jpeg)
                 frame
             }.getOrNull()
@@ -341,6 +345,9 @@ class PhoneTools(
             if (args.bool("changes") == false || !A11y.connected) return ToolResult.text(message)
             delay(600)
             val b = before.remove(display)
+            // The action may have brought up an app Claude may not see (blocked, or not yet allowed): say so
+            // instead of passing on its text.
+            recheck(display, pkg)?.let { r -> return ToolResult(listOf(Content.text(message)) + r.content, r.isError) }
             val after = treeLabels(display) ?: return ToolResult.text(message)
             val note = ScreenDiff.summarize(b?.labels, after, b?.app, device.foregroundPackage(display))
             return ToolResult.text(if (note == null) message else "$message\n$note")
@@ -623,7 +630,7 @@ class PhoneTools(
         val g = gate(acting = true, display); g.error?.let { return@tool it }
         val text = args.str("text") ?: throw IllegalArgumentException("missing 'text'")
         val f = device.floating(display)
-        if (!f.isOpen && focusedIsPassword()) return@tool ToolResult.error("The focused field is a password field. Phone MCP never types passwords; ask the user to enter it.")
+        if (!f.isOpen && focusedIsPassword(display)) return@tool ToolResult.error("The focused field is a password field. Phone MCP never types passwords; ask the user to enter it.")
         if (policy.askBeforeTyping) {
             val where = g.pkg?.let { device.appLabel(it) } ?: "the ${screenName(display)}"
             val submit = if (args.bool("submit") == true) " and press Enter" else ""
@@ -646,7 +653,16 @@ class PhoneTools(
         actionResult("Text $how${if (submit) " and Enter pressed" else ""}.", args, display, g.pkg)
     }
 
-    internal suspend fun focusedIsPassword(): Boolean {
+    /**
+     * The focused field of [display] is a password field. Accessibility knows each screen's focused field;
+     * the keyboard's own report (dumpsys) only describes the main screen's, so it is a second check there.
+     */
+    internal suspend fun focusedIsPassword(display: Int): Boolean {
+        if (A11y.connected) {
+            val viaA11y = A11y.bounded(1_500) { runCatching { A11y.focusedIsPassword(display) }.getOrNull() }
+            if (viaA11y == true) return true
+            if (display != 0) return false
+        } else if (display != 0) return false
         val r = Shell.exec("dumpsys input_method | grep -m1 -o 'inputType=0x[0-9a-fA-F]*'")
         val type = r.output.substringAfter("0x", "").toIntOrNull(16) ?: return false
         val variation = type and 0xff0
@@ -859,7 +875,8 @@ class PhoneTools(
         val text = args.str("text")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("missing 'text'")
         val timeoutMs = ((args.num("timeout_seconds") ?: 25.0).coerceIn(1.0, 40.0) * 1000).toLong()
         val found = if (A11y.connected) {
-            A11y.waitForText(text, display, timeoutMs)
+            A11y.waitForText(text, display, timeoutMs, device.floating(display).pkgs) { settings.paused }
+                .also { if (settings.paused) return@tool pausedResult() }
         } else {
             val deadline = System.currentTimeMillis() + timeoutMs
             var hit: UiNode? = null
@@ -875,7 +892,8 @@ class PhoneTools(
         recheck(display, g.pkg)?.let { return@tool it }
         // Read the tree once more so the #id Claude gets is the one tap_element will use.
         val nodes = device.uiTree(display)
-        val n = nodes.firstOrNull { it.label.contains(text, ignoreCase = true) } ?: found
+        // Only an element from this saved tree: an id from another read would tap something else.
+        val n = nodes.firstOrNull { it.label.contains(text, ignoreCase = true) } ?: return@tool ToolResult.text("status: still_waiting")
         ToolResult.text("status: found\n${nodeLine(n, display)}")
     }
 
