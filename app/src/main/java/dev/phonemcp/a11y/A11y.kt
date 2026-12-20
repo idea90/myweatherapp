@@ -8,6 +8,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phonemcp.device.Shell
 import dev.phonemcp.device.UiNode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -55,6 +57,19 @@ object A11y {
         val new = list - COMPONENT
         if (new.isEmpty()) Shell.exec("settings delete secure $KEY")
         else Shell.exec("settings put secure $KEY ${Shell.quote(new.joinToString(":"))}")
+    }
+
+    private val queryScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() +
+        Executors.newCachedThreadPool { r -> Thread(r, "a11y-query").apply { isDaemon = true } }.asCoroutineDispatcher())
+
+    /**
+     * Runs a read that asks apps for their views, and stops waiting after [ms]. An app that is stuck
+     * (Chrome on its splash screen, say) makes each such read wait 5 s or more, and a few of those in one
+     * call stalled the whole server until Claude's connection timed out. The read finishes in the background.
+     */
+    suspend fun <T> bounded(ms: Long, block: () -> T): T? {
+        val job = queryScope.async { block() }
+        return withTimeoutOrNull(ms) { job.await() }
     }
 
     private fun requireService(): PhoneA11yService =

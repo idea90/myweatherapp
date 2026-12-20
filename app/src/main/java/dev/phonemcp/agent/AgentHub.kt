@@ -42,8 +42,6 @@ object AgentHub {
     const val WIDTH = 540
     const val HEIGHT = 1200
     const val DPI = 240
-    /** Agent screens never draw faster than this (Android 14+), even on a 120 Hz phone. */
-    private const val FPS = 60f
 
     enum class CursorKind { TAP, HOLD, DRAG }
 
@@ -112,9 +110,8 @@ object AgentHub {
         val base = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         // Hidden flags: supports touch (1 << 6) and remove its apps when it goes (1 << 8). Older builds may refuse them.
         val withHidden = base or (1 shl 6) or (1 shl 8)
-        val display = (if (android.os.Build.VERSION.SDK_INT >= 34) runCatching { capped(dm, clean, reader, withHidden) }.getOrNull()
-            ?: runCatching { capped(dm, clean, reader, base) }.getOrNull() else null)
-            ?: runCatching { dm.createVirtualDisplay("Phone MCP: $clean", WIDTH, HEIGHT, DPI, reader.surface, withHidden) }.getOrNull()
+        // No frame-rate cap: Chrome stayed on its logo on a capped screen in 0.8.7, and the pane rate is set separately.
+        val display = runCatching { dm.createVirtualDisplay("Phone MCP: $clean", WIDTH, HEIGHT, DPI, reader.surface, withHidden) }.getOrNull()
             ?: runCatching { dm.createVirtualDisplay("Phone MCP: $clean", WIDTH, HEIGHT, DPI, reader.surface, base) }.getOrNull()
         if (display == null) {
             reader.close(); thread.quitSafely()
@@ -126,13 +123,6 @@ object AgentHub {
         agents[key(clean)] = agent
         publish()
         agent.displayId
-    }
-
-    @androidx.annotation.RequiresApi(34)
-    private fun capped(dm: DisplayManager, name: String, reader: ImageReader, flags: Int): VirtualDisplay? {
-        val config = android.hardware.display.VirtualDisplayConfig.Builder("Phone MCP: $name", WIDTH, HEIGHT, DPI)
-            .setSurface(reader.surface).setFlags(flags).setRequestedRefreshRate(FPS).build()
-        return dm.createVirtualDisplay(config, null, null)
     }
 
     suspend fun stop(name: String): Boolean = lock.withLock {

@@ -143,16 +143,19 @@ class PhoneDevice(private val context: Context) {
     /** UI elements, from the accessibility service when it runs (fast, any display), else uiautomator (main display). */
     suspend fun uiTree(display: Int = 0): List<UiNode> = withContext(Dispatchers.IO) {
         val nodes = if (A11y.connected) {
-            var got = runCatching { A11y.uiTree(display, floating(display).pkgs) }.getOrElse { e ->
-                if (display != 0) throw e
+            val skip = floating(display).pkgs
+            val first = runCatching { A11y.bounded(2_500) { A11y.uiTree(display, skip) } }
+            var got: List<UiNode> = first.getOrElse { e -> if (display != 0) throw e; null } ?: run {
+                // No answer in time: the app is stuck, or the accessibility read failed.
+                if (display != 0) throw IllegalStateException("The app on the ${if (display == 0) "main screen" else "agent's screen"} isn't answering " +
+                    "(it may be stuck loading). Use screenshot, or wait a little and look again.")
                 dumpTree()
             }
-            // A second screen's window list can lag behind (Android updates it lazily, more so with
-            // several screens): read again a few times before calling it empty.
+            // A second screen's window list can lag behind (Android updates it lazily, more so with several screens).
             var tries = 0
             while (got.isEmpty() && display != 0 && tries++ < 2) {
                 kotlinx.coroutines.delay(250)
-                got = runCatching { A11y.uiTree(display, emptySet()) }.getOrDefault(emptyList())
+                got = A11y.bounded(1_500) { A11y.uiTree(display, emptySet()) } ?: break
             }
             // Android's accessibility reports a second screen's windows only while that screen is the one
             // touched last. Give it focus with a touch that is cancelled at once (it presses nothing), then read again.
@@ -161,7 +164,7 @@ class PhoneDevice(private val context: Context) {
                 tries = 0
                 while (got.isEmpty() && tries++ < 3) {
                     kotlinx.coroutines.delay(250)
-                    got = runCatching { A11y.uiTree(display, emptySet()) }.getOrDefault(emptyList())
+                    got = A11y.bounded(1_500) { A11y.uiTree(display, emptySet()) } ?: break
                 }
             }
             got
@@ -279,14 +282,27 @@ class PhoneDevice(private val context: Context) {
         // On the background screen, ask for full screen: with desktop/freeform windowing on, Android
         // otherwise opens the app as a small floating window there (seen on crDroid).
         if (display == 0) { check(Shell.exec("am start -n ${Shell.quote(component.flattenToString())}")); return }
-        // Already in front there: nothing to do (a second launch would stack another copy).
-        if (runCatching { foregroundPackage(display) }.getOrNull() == pkg) return
+        // Already open there: nothing to do. A second launch would start another copy, and a second Chrome
+        // started next to one still loading can stay on its logo for good.
+        if (hasTaskOn(display, pkg)) return
         // On a second screen, start a fresh copy of the app in its own task (NEW_TASK | MULTIPLE_TASK)
         // from its launcher entry. Otherwise Android moves the app's existing task over from the main
         // screen or another agent's: that takes the user's own Chrome tab, can leave the app stuck on its
         // splash screen, and opens whatever page was last on top (Play Store's Play Protect page).
         check(Shell.exec("am start --display $display --windowingMode 1 -f 0x18000000 -a android.intent.action.MAIN " +
             "-c android.intent.category.LAUNCHER -n ${Shell.quote(component.flattenToString())}"))
+    }
+
+    /** Whether [pkg] has a task on [display], from the system's task list (works even when the app is stuck). */
+    suspend fun hasTaskOn(display: Int, pkg: String): Boolean {
+        val r = Shell.exec("dumpsys activity activities | grep -E 'Display #|\\* Task\\{'")
+        var here = false
+        for (raw in r.output.lines()) {
+            val line = raw.trim()
+            if (line.startsWith("Display #")) { here = Regex("""^Display #$display\b""").containsMatchIn(line); continue }
+            if (here && Regex("""\b[AI]=(?:\d+:)?${Regex.escape(pkg)}\b""").containsMatchIn(line)) return true
+        }
+        return false
     }
 
     fun appLabel(pkg: String): String = runCatching {
@@ -301,7 +317,10 @@ class PhoneDevice(private val context: Context) {
     suspend fun foregroundPackage(display: Int = 0): String? {
         // dumpsys reports the top app across all displays, so it can't be trusted once the background
         // screen is on; the accessibility service knows the top window of each display.
-        if (A11y.connected) runCatching { A11y.foregroundPackage(display, floating(display).pkgs) }.getOrNull()?.let { return it }
+        if (A11y.connected) {
+            val skip = floating(display).pkgs
+            A11y.bounded(1_500) { runCatching { A11y.foregroundPackage(display, skip) }.getOrNull() }?.let { return it }
+        }
         if (display != 0) return null
         val r = Shell.exec("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'")
         return Regex("""([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+""").find(r.output)?.groupValues?.get(1)
@@ -349,7 +368,7 @@ class PhoneDevice(private val context: Context) {
 
     private suspend fun appFloating(): Floating {
         floatingCache?.let { (at, f) -> if (System.currentTimeMillis() - at < 800) return f }
-        val windows = runCatching { A11y.appWindows(0) }.getOrNull() ?: return Floating.NONE
+        val windows = A11y.bounded(1_500) { runCatching { A11y.appWindows(0) }.getOrNull() } ?: return Floating.NONE
         // One app on screen (the usual case): nothing floats, and no need to read the task list.
         val f = if (windows.mapNotNull { it.pkg }.distinct().size < 2) Floating.NONE else {
             val tasks = floatingTasks()

@@ -324,7 +324,10 @@ class PhoneTools(
     internal val before = java.util.concurrent.ConcurrentHashMap<Int, Before>()
 
     internal suspend fun treeLabels(display: Int): List<String>? =
-        if (!A11y.connected) null else runCatching { A11y.uiTree(display, device.floating(display).pkgs).map { it.label } }.getOrNull()
+        if (!A11y.connected) null else {
+            val skip = device.floating(display).pkgs
+            A11y.bounded(2_000) { runCatching { A11y.uiTree(display, skip).map { it.label } }.getOrNull() }
+        }
 
     internal suspend fun rememberBefore(display: Int, pkg: String?) {
         before[display] = Before(treeLabels(display), pkg)
@@ -501,7 +504,7 @@ class PhoneTools(
         if (nodes.isEmpty() && all.isNotEmpty()) return@tool ToolResult.text("No element matches (the screen has ${all.size}). Call without query or tappable_only to see them all.")
         recheck(display, g.pkg)?.let { return@tool it }
         if (nodes.isEmpty()) return@tool ToolResult.text(if (display == 0) "No readable elements. Use screenshot." else {
-            val (w, r) = A11y.windowCount(display)
+            val (w, r) = A11y.bounded(1_500) { A11y.windowCount(display) } ?: (0 to 0)
             "No readable elements on the ${screenName(display)} (Android reports $w window(s) there, $r with content). Use screenshot."
         })
         val f = device.floating(display)
