@@ -51,12 +51,12 @@ private fun ModeSwitch(current: AppMode, onPick: (AppMode) -> Unit) {
         for (m in AppMode.entries) {
             val on = m == current
             Box(
-                Modifier.background(if (on) Palette.Ink else Color.Transparent).clickable { onPick(m) }
+                Modifier.background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent).clickable { onPick(m) }
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(m.name.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelMedium,
-                    color = if (on) Color.White else Palette.Ink2)
+                    color = if (on) MaterialTheme.colorScheme.onPrimary else Palette.Ink2)
             }
         }
     }

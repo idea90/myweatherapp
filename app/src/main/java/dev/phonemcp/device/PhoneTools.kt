@@ -62,6 +62,7 @@ Workflow: OBSERVE, ACT, VERIFY.
 3. Verify from the text each action returns: it says what changed on screen (new text, app switches). Use screenshot_after only when that isn't enough.
 To wait for something, use wait_for_text (a word or label to appear) or wait_for_screen_change; if they return still_waiting, call them again. wait_for_screen_change says where the screen changed, in text; for a board game give it the board as region and a grid (chess: rows 8, cols 8, labels chess_white or chess_black) and it names the squares that changed, so you can follow the game without images.
 Background screen: background_screen {action:"start"} gives you a second screen so the user can keep using the phone. Then pass display:"background" to the screen tools and open_app. The user watches it in a small floating window.
+Sub-agents: when several Claude sessions work on the phone at once, each calls agent {action:"start", name} to get its own hidden screen and passes agent:"<name>" on every call, so taps and screen reads touch only its screen. The user watches all agents in one floating window and may send you messages there; they arrive with your next tool result. Phone MCP's agents window on the main screen is the user's: it shows as a grey box, and taps on it are refused.
 Notifications: list_notifications, open_notification, dismiss_notification, notification_action (press a button such as Mark as read, or reply to a message).
 More (the user can turn each off or have the phone ask first): get_clipboard / set_clipboard, list_files / read_file / share_file (shared storage only), get_settings / change_setting (Wi-Fi, Bluetooth, brightness, volume, Do Not Disturb), read_logcat, run_shell.
 Macros: macro {action:"start", name} records your next actions; macro {action:"stop"} saves them; run_macro replays them in one call. Use them for steps you repeat.
@@ -90,7 +91,7 @@ class PhoneTools(
 
     val all: List<Tool> by lazy {
         listOf(deviceState(), screenshot(), uiTree(), tap(), tapElement(), longPress(), swipe(), typeText(), pressKey(),
-            listApps(), openApp(), closeApp(), waitForChange(), waitForText(), backgroundScreen(),
+            listApps(), openApp(), closeApp(), waitForChange(), waitForText(), backgroundScreen(), agentScreen(),
             listNotifications(), openNotification(), dismissNotification(), notificationAction(),
             getClipboard(), setClipboard(), listFiles(), readFile(), shareFile(),
             runShell(), readLogcat(), getSettings(), changeSetting(), macro(), runMacro())
@@ -140,6 +141,8 @@ class PhoneTools(
             put("enum", buildJsonArray { add(JsonPrimitive("main")); add(JsonPrimitive("background")) })
             put("description", "Which screen: \"main\" (default) or \"background\" (start it with background_screen first).")
         }
+        prop("agent", "string", "Your agent name, if you are a sub-agent with your own screen (agent {action:\"start\"}). " +
+            "Pass it on every call: the call then uses your screen, not the main one.")
     }
 
     internal fun JsonObject.num(k: String): Double? = (this[k] as? JsonPrimitive)?.doubleOrNull
@@ -152,14 +155,23 @@ class PhoneTools(
     }
 
     /** Display id for the `display` argument. */
-    internal fun displayOf(args: JsonObject): Int = when (args.str("display")?.lowercase() ?: "main") {
+    internal fun displayOf(args: JsonObject): Int {
+        val agent = args.str("agent")?.takeIf { it.isNotBlank() }
+            ?: args.str("display")?.takeIf { it.startsWith("agent:") }?.removePrefix("agent:")
+        if (agent != null) return dev.phonemcp.agent.AgentHub.displayOf(agent)
+            ?: throw IllegalStateException("There's no agent screen named \"$agent\". Start one with agent {\"action\": \"start\", \"name\": \"$agent\"}.")
+        return plainDisplayOf(args)
+    }
+
+    private fun plainDisplayOf(args: JsonObject): Int = when (args.str("display")?.lowercase() ?: "main") {
         "main" -> 0
         "background" -> BackgroundDisplay.displayId
             ?: throw IllegalStateException("The background screen is off. Start it with background_screen {\"action\": \"start\"}.")
         else -> throw IllegalArgumentException("display must be \"main\" or \"background\"")
     }
 
-    internal fun screenName(display: Int) = if (display == 0) "main screen" else "background screen"
+    internal fun screenName(display: Int) = if (display == 0) "main screen"
+        else dev.phonemcp.agent.AgentHub.nameOf(display)?.let { "$it's screen" } ?: "background screen"
 
     internal fun pausedResult() = ToolResult.error(
         if (settings.takenOver) "The user touched the phone's screen while you were using it, so Phone MCP paused: they took over. " +
@@ -200,7 +212,8 @@ class PhoneTools(
     internal val recorder = dev.phonemcp.macro.MacroRecorder()
     internal val macroStore = dev.phonemcp.macro.MacroStore(java.io.File(context.filesDir, "macros"))
 
-    internal fun displayName(display: Int) = if (display == 0) "main" else "background"
+    internal fun displayName(display: Int) = if (display == 0) "main"
+        else dev.phonemcp.agent.AgentHub.nameOf(display)?.let { "agent:$it" } ?: "background"
 
     /** Adds a step to the macro being recorded, if any. */
     internal fun record(step: dev.phonemcp.macro.MacroStep) {
@@ -211,6 +224,17 @@ class PhoneTools(
             is dev.phonemcp.macro.MacroStep.LongPress -> ControlBorder.cursorHold(step.x, step.y, step.ms)
             is dev.phonemcp.macro.MacroStep.Swipe -> ControlBorder.cursorDrag(step.x1, step.y1, step.x2, step.y2, step.ms)
             else -> {}
+        }
+        // On an agent's screen, its cursor is drawn in its pane of the agents window.
+        if (step.display.startsWith("agent:")) {
+            val id = dev.phonemcp.agent.AgentHub.displayOf(step.display.removePrefix("agent:")) ?: return
+            val K = dev.phonemcp.agent.AgentHub.CursorKind
+            when (step) {
+                is dev.phonemcp.macro.MacroStep.Tap -> dev.phonemcp.agent.AgentHub.cursor(id, K.TAP, step.x, step.y)
+                is dev.phonemcp.macro.MacroStep.LongPress -> dev.phonemcp.agent.AgentHub.cursor(id, K.HOLD, step.x, step.y)
+                is dev.phonemcp.macro.MacroStep.Swipe -> dev.phonemcp.agent.AgentHub.cursor(id, K.DRAG, step.x1, step.y1, step.x2, step.y2)
+                else -> {}
+            }
         }
     }
 
@@ -325,7 +349,7 @@ class PhoneTools(
 
     /** What the status pill says while a tool runs. Never what Claude types. */
     internal fun statusText(name: String, args: JsonObject): String {
-        val bgNote = if (args.str("display") == "background") " (background screen)" else ""
+        val bgNote = if (args.str("display") == "background" && args.str("agent") == null) " (background screen)" else ""
         val t = when (name) {
             "screenshot" -> "Claude is looking at the screen"
             "get_ui_tree", "get_device_state" -> "Claude is reading the screen"
@@ -371,10 +395,26 @@ class PhoneTools(
         override val description = description
         override val inputSchema = inputSchema
         override val annotations = annotations(readOnly, destructive)
-        override suspend fun call(args: JsonObject) = withContext(CurrentCall(name, System.currentTimeMillis())) {
-            val live = !settings.paused
-            if (live) ControlBorder.status(statusText(name, args))
-            try { body(args) } finally { if (live) ControlBorder.status(null) }
+        override suspend fun call(args: JsonObject): ToolResult {
+            // A sub-agent's call: its status shows in its pane, and the user's messages to it ride on the result.
+            val agent = args.str("agent")?.takeIf { it.isNotBlank() && dev.phonemcp.agent.AgentHub.displayOf(it) != null }
+            val ctx = CurrentCall(name, System.currentTimeMillis()) + (agent?.let { dev.phonemcp.agent.AgentCall(it) } ?: kotlin.coroutines.EmptyCoroutineContext)
+            val result = withContext(ctx) {
+                val live = !settings.paused
+                val status = statusText(name, args)
+                if (live) {
+                    if (agent != null) dev.phonemcp.agent.AgentHub.status(agent, status.removePrefix("Claude is ").replaceFirstChar { it.uppercase() })
+                    else ControlBorder.status(status)
+                }
+                try { body(args) } finally {
+                    if (live) { if (agent != null) dev.phonemcp.agent.AgentHub.status(agent, null) else ControlBorder.status(null) }
+                }
+            }
+            if (agent == null) return result
+            val msgs = dev.phonemcp.agent.AgentHub.takeMessages(agent)
+            if (msgs.isEmpty()) return result
+            val note = msgs.joinToString("\n") { "The user sent you a message from the agents window on the phone: \"$it\"" }
+            return ToolResult(result.content + Content.text(note), result.isError)
         }
     }
 
@@ -385,13 +425,13 @@ class PhoneTools(
 
     /** Points (screen pixels) under one of the user's floating windows are off limits. */
     internal fun floatingCheck(f: PhoneDevice.Floating, vararg points: Pair<Int, Int>): ToolResult? {
-        val w = f.visible.firstOrNull { w -> points.any { (x, y) -> w.bounds.contains(x, y) } } ?: return null
+        val w = f.all.firstOrNull { w -> points.any { (x, y) -> w.bounds.contains(x, y) } } ?: return null
         return ToolResult.error("That spot is inside a grey box (the user's own window). Use a spot outside it.")
     }
 
     /** Where the user's floating windows are, in tool coordinates, for results that show or list the screen. */
     internal fun floatingNote(f: PhoneDevice.Floating, display: Int): String =
-        f.visible.joinToString("") { w ->
+        f.all.joinToString("") { w ->
             val b = w.bounds
             "\nThe user's floating ${floatingName(w)} window${if (w.focused) " (it has the keyboard)" else ""} covers " +
                 "[${device.toImage(b.left, display)},${device.toImage(b.top, display)}] to [${device.toImage(b.right, display)},${device.toImage(b.bottom, display)}]: " +
@@ -419,6 +459,7 @@ class PhoneTools(
             appendLine()
             appendLine("paused_by_user: ${settings.paused}")
             appendLine("background_screen: ${if (bg != null) "on (${BackgroundDisplay.WIDTH}x${BackgroundDisplay.HEIGHT}, foreground: ${device.foregroundPackage(bg) ?: "nothing yet"})" else "off"}")
+            appendLine("agents: ${dev.phonemcp.agent.AgentHub.names.takeIf { it.isNotEmpty() }?.joinToString() ?: "none"}")
             appendLine("notification_access: ${if (!settings.notificationsAllowed) "turned off by the user" else if (Notifications.connected) "on" else "not connected"}")
             appendLine("fast_screen_reading: ${if (A11y.connected) "on" else "off (using uiautomator)"}")
             append("approval_prompt_showing: ${Approvals.pending.value != null}")
@@ -728,7 +769,7 @@ class PhoneTools(
         val edge = if (display == 0) device.borderEdgePx() else 0
         // The user's floating window (e.g. a chat with Claude streaming into it) changes all the time: leave it out.
         // Read again on every frame: the user may open or close their bubble while Claude waits.
-        var holes = device.floating(display).visible.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
+        var holes = device.floating(display).all.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
         val deadline = System.currentTimeMillis() + timeoutMs
 
         val saved = baselines[display]?.takeIf { System.currentTimeMillis() - it.at < BASELINE_MAX_AGE_MS }
@@ -750,7 +791,7 @@ class PhoneTools(
             // Keep the border steady while Claude watches, so its fade-out doesn't count as a change.
             if (display == 0 && System.currentTimeMillis() - lastPulse > 5_000) { ControlBorder.pulse(acting = false); lastPulse = System.currentTimeMillis() }
             val cur = device.frame(display)
-            val nowHoles = device.floating(display).visible.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
+            val nowHoles = device.floating(display).all.map { Area(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) }
             if (nowHoles != holes) {
                 // A floating window opened, closed or moved: leave out both where it was and where it is.
                 holes = (holes + nowHoles).distinct()
@@ -854,6 +895,43 @@ class PhoneTools(
                 ToolResult.text("Background screen is off. Apps that were on it moved to the main screen or closed.")
             }
             else -> throw IllegalArgumentException("action must be \"start\" or \"stop\"")
+        }
+    }
+
+    // ---------- Sub-agents ----------
+
+    internal fun agentScreen() = tool("agent", "Agent screen",
+        "For sub-agents: gives you your own hidden screen (${dev.phonemcp.agent.AgentHub.WIDTH}x${dev.phonemcp.agent.AgentHub.HEIGHT}), so several Claude " +
+            "sessions can each work on the phone at once without touching each other's apps or the user's main screen. Up to " +
+            "${dev.phonemcp.agent.AgentHub.MAX} agents. After start, pass agent:\"<your name>\" to every screen tool and to open_app; " +
+            "start with open_app. The user watches each agent in a pane of the agents window, can answer your approval requests there, " +
+            "and can send you messages, which come with your next tool result. Stop your screen when you're done.",
+        schema(listOf("action")) {
+            putJsonObject("action") {
+                put("type", "string")
+                put("enum", buildJsonArray { add(JsonPrimitive("start")); add(JsonPrimitive("stop")); add(JsonPrimitive("list")) })
+            }
+            prop("name", "string", "Your agent name, short and unique, e.g. \"Shopper\" (letters, digits, spaces). Needed for start and stop.")
+        }, readOnly = false) { args ->
+        if (settings.paused) return@tool pausedResult()
+        val hub = dev.phonemcp.agent.AgentHub
+        when (args.str("action")) {
+            "start" -> {
+                val name = args.str("name")?.trim().orEmpty()
+                if (name.isEmpty()) throw IllegalArgumentException("name is required")
+                if (device.isLocked()) return@tool ToolResult.error("The phone is locked. Ask the user to unlock it.")
+                if (!A11y.connected && !A11y.enable())
+                    return@tool ToolResult.error("Agent screens need Phone MCP's accessibility service, and it didn't start.")
+                hub.start(context, name)
+                ToolResult.text("Your screen is ready, $name. Pass agent:\"$name\" with every call (screenshot, get_ui_tree, tap, swipe, " +
+                    "type_text, press_key, open_app, wait tools). Begin with open_app. Stop it with agent {action:\"stop\", name:\"$name\"} when done.")
+            }
+            "stop" -> {
+                val name = args.str("name")?.trim().orEmpty()
+                if (hub.stop(name)) ToolResult.text("$name's screen is closed.") else ToolResult.error("There's no agent named \"$name\".")
+            }
+            "list" -> ToolResult.text(if (hub.count == 0) "No agents." else "Agents: ${hub.names.joinToString()}")
+            else -> throw IllegalArgumentException("action must be \"start\", \"stop\" or \"list\"")
         }
     }
 

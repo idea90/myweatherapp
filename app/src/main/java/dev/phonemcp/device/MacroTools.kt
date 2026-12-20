@@ -114,7 +114,7 @@ internal fun PhoneTools.runMacro(): Tool = tool("run_macro", "Run macro",
             return@tool ToolResult.error("Stopped at step ${i + 1} of ${m.steps.size} (${step.describe()}): $why " +
                 "The steps before it ran. Sort it out, then call run_macro with from_step=${i + 1} to go on.")
         }
-        lastDisplay = if (step.display == "main") 0 else BackgroundDisplay.displayId ?: 0
+        lastDisplay = if (step.display == "main") 0 else if (step.display.startsWith("agent:")) dev.phonemcp.agent.AgentHub.displayOf(step.display.removePrefix("agent:")) ?: 0 else BackgroundDisplay.displayId ?: 0
         delay(step.settleMs)
     }
     actionResult("Ran macro \"${m.name}\" (steps ${from + 1} to ${m.steps.size}).", args, lastDisplay, null)
@@ -122,7 +122,7 @@ internal fun PhoneTools.runMacro(): Tool = tool("run_macro", "Run macro",
 
 /** The tool and its arguments for one step; positions go back to tool coordinates of that screen. */
 private fun PhoneTools.callFor(step: MacroStep): Pair<String, JsonObject> {
-    val displayId = if (step.display == "main") 0 else BackgroundDisplay.displayId ?: 0
+    val displayId = if (step.display == "main") 0 else if (step.display.startsWith("agent:")) dev.phonemcp.agent.AgentHub.displayOf(step.display.removePrefix("agent:")) ?: 0 else BackgroundDisplay.displayId ?: 0
     val k = device.coordScale(displayId).toDouble()
     fun c(v: Int) = v * k
     return when (step) {

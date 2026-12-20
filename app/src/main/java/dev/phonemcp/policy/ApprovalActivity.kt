@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,8 +67,8 @@ class ApprovalActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Deliberately not shown over the lock screen: approving needs an unlocked phone.
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
             PhoneMcpTheme {
@@ -118,12 +121,12 @@ private fun ApprovalContent(onEmpty: () -> Unit) {
     ) {
         Spacer(Modifier.height(48.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Dot(Palette.Orange)
-            Spacer(Modifier.width(8.dp))
-            Text("Claude is asking", style = MaterialTheme.typography.titleSmall, color = Palette.Orange)
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.tertiaryContainer))
+            Spacer(Modifier.width(14.dp))
+            Text(if (r.agent != null) "${r.agent} is asking" else "Claude is asking", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.tertiary)
         }
         Spacer(Modifier.height(12.dp))
-        Text(r.title, style = MaterialTheme.typography.headlineMedium, color = Palette.Ink)
+        Text(r.title, style = MaterialTheme.typography.headlineLarge, color = Palette.Ink)
         Spacer(Modifier.height(12.dp))
         Text(r.detail, style = MaterialTheme.typography.bodyLarge, color = Palette.Ink2)
         Spacer(Modifier.height(32.dp))

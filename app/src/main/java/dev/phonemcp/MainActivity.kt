@@ -97,8 +97,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
             PhoneMcpTheme {
@@ -152,7 +152,7 @@ private fun HomeScreen(onOpen: (String) -> Unit) {
     LaunchedEffect(Unit) { notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState())) {
-        Text("Phone MCP", style = MaterialTheme.typography.headlineLarge, color = Palette.Ink,
+        Text("Phone MCP", style = MaterialTheme.typography.displaySmall, color = Palette.Ink,
             modifier = Modifier.padding(start = Gutter, end = Gutter, top = 28.dp, bottom = 20.dp))
 
         ServerRow(state, idle, running)
@@ -316,36 +316,49 @@ private fun claudeActive(activity: List<ToolCallRecord>, running: Boolean): Bool
 @Composable
 private fun ServerRow(state: UiState, idle: Int, running: Boolean) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val active = claudeActive(state.activity, state.phase == Phase.RUNNING && !state.paused)
-    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Text("Server", style = MaterialTheme.typography.titleLarge, color = Palette.Ink)
-            Spacer(Modifier.height(4.dp))
-            val (line, color) = when {
-                state.phase == Phase.STOPPED -> "Off. Claude can't reach this phone." to Palette.Ink2
-                state.phase == Phase.STARTING -> state.status to Palette.Ink2
-                state.phase == Phase.ERROR -> state.status to Palette.Red
-                state.paused && state.takeover -> "Paused because you touched the screen. Tap Resume to hand control back to Claude." to Palette.Amber
-                state.paused && state.autoPaused -> "Paused after $idle min without requests. Claude's calls are refused until you resume." to Palette.Amber
-                state.paused -> "Paused. Claude's calls are refused until you resume." to Palette.Amber
-                active -> "Claude is using the phone." to Palette.Orange
-                else -> "On. Claude can use this phone." to Palette.Ink2
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (active && !state.paused) { Dot(Palette.Orange); Spacer(Modifier.width(8.dp)) }
-                Text(line, style = MaterialTheme.typography.bodyMedium, color = color)
-            }
-            if (state.phase == Phase.RUNNING && !state.paused && state.status.isNotBlank())
-                Text(state.status, style = MaterialTheme.typography.bodySmall, color = Palette.Ink3)
+    // The hero card: big status words, and the server switch. Its colours follow the wallpaper.
+    val on = state.phase == Phase.RUNNING && !state.paused
+    val bg by androidx.compose.animation.animateColorAsState(if (on || state.phase == Phase.STARTING) cs.primaryContainer else cs.surfaceContainerHigh, label = "hero")
+    val fg = if (on || state.phase == Phase.STARTING) cs.onPrimaryContainer else cs.onSurface
+    Column(
+        Modifier.padding(horizontal = 14.dp).fillMaxWidth().clip(RoundedCornerShape(36.dp)).background(bg).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val (small, big) = when {
+            state.phase == Phase.STOPPED -> "STOPPED" to "Server is off"
+            state.phase == Phase.STARTING -> "STARTING" to "Opening the tunnel"
+            state.phase == Phase.ERROR -> "PROBLEM" to "Couldn't start"
+            state.paused -> "PAUSED" to "Claude is paused"
+            active -> "IN CONTROL" to "Claude is using the phone"
+            else -> "RUNNING" to "Claude can connect"
         }
-        Box(Modifier.padding(top = 2.dp)) {
-            PlainSwitch(running, { on -> McpService.send(ctx, if (on) McpService.ACTION_START else McpService.ACTION_STOP) })
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val pulse = active && !state.paused
+            Dot(if (pulse) cs.tertiary else if (on) cs.primary else cs.outline, 12.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(small, style = MaterialTheme.typography.labelMedium, color = fg)
+            Spacer(Modifier.weight(1f))
+            PlainSwitch(running, { v -> McpService.send(ctx, if (v) McpService.ACTION_START else McpService.ACTION_STOP) })
         }
-    }
-    if (state.phase == Phase.RUNNING && state.paused) {
-        Row(Modifier.padding(start = Gutter, top = 12.dp)) {
+        Text(big, style = MaterialTheme.typography.headlineMedium, color = fg)
+        if (state.phase == Phase.STARTING)
+            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+        val line = when {
+            state.phase == Phase.STOPPED -> "Turn it on to give Claude a connector URL."
+            state.phase == Phase.STARTING -> state.status
+            state.phase == Phase.ERROR -> state.status
+            state.paused && state.takeover -> "Paused because you touched the screen. Tap Resume to hand control back to Claude."
+            state.paused && state.autoPaused -> "Paused after $idle min without requests. Claude's calls are refused until you resume."
+            state.paused -> "Claude's calls are refused until you resume."
+            else -> "Add the URL below in Claude as a custom connector. Anyone with it can control the phone."
+        }
+        Text(line, style = MaterialTheme.typography.bodyMedium, color = if (state.phase == Phase.ERROR) cs.error else fg.copy(alpha = 0.85f))
+        if (state.phase == Phase.RUNNING && !state.paused && state.status.isNotBlank())
+            Text(state.status, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.7f))
+        if (state.phase == Phase.RUNNING && state.paused)
             SolidButton("Resume", onClick = { McpService.send(ctx, McpService.ACTION_TOGGLE_PAUSE) })
-        }
     }
 }
 

@@ -26,6 +26,8 @@ data class ApprovalRequest(
     val detail: String,
     val sessionKey: String?,
     val createdAt: Long,
+    /** The sub-agent that asked, or null for the main Claude. */
+    val agent: String? = null,
 )
 
 object Approvals {
@@ -49,6 +51,10 @@ object Approvals {
     private val _pending = MutableStateFlow<ApprovalRequest?>(null)
     val pending: StateFlow<ApprovalRequest?> = _pending
 
+    /** Every open request, oldest first (the agents window answers its agents' requests from here). */
+    private val _queue = MutableStateFlow<List<ApprovalRequest>>(emptyList())
+    val queue: StateFlow<List<ApprovalRequest>> = _queue
+
     fun isGrantedForSession(sessionKey: String): Boolean = synchronized(lock) { sessionKey in sessionGrants }
 
     fun clearSession() {
@@ -59,6 +65,7 @@ object Approvals {
             toCancel = ArrayList(queue)
             queue.clear()
             _pending.value = null
+            _queue.value = emptyList()
         }
         toCancel.forEach { it.deferred.cancel() }
         appContext?.let { cancelNotification(it) }
@@ -75,6 +82,7 @@ object Approvals {
     ): Decision? {
         val app = context.applicationContext
         appContext = app
+        val agent = kotlin.coroutines.coroutineContext[dev.phonemcp.agent.AgentCall]?.name
         val key = sessionKey ?: (title + "\n" + detail)
         val now = SystemClock.elapsedRealtime()
         var created = false
@@ -87,7 +95,7 @@ object Approvals {
             if (existing != null) {
                 entry = existing
             } else {
-                val req = ApprovalRequest(nextId++, title, detail, sessionKey, now)
+                val req = ApprovalRequest(nextId++, title, detail, sessionKey, now, agent)
                 entry = Entry(req, key, CompletableDeferred())
                 queue.add(entry)
                 created = true
@@ -146,6 +154,7 @@ object Approvals {
 
     private fun updatePendingLocked() {
         _pending.value = queue.firstOrNull()?.req
+        _queue.value = queue.map { it.req }
     }
 
     private fun afterChange() {

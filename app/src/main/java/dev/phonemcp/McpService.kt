@@ -359,6 +359,7 @@ class McpService : Service() {
         CoroutineScope(Dispatchers.IO).launch {
             withContext(NonCancellable) {
                 runCatching { BackgroundDisplay.stop() }
+                runCatching { dev.phonemcp.agent.AgentHub.stopAll() }
                 runCatching { A11y.disable() }
                 runCatching { Notifications.revokeAccess() }
                 if (Shell.backend == Backend.SHIZUKU) runCatching { ShizukuShell.disconnect() }

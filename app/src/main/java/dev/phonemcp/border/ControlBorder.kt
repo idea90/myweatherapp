@@ -15,7 +15,7 @@ import android.view.WindowManager
 import dev.phonemcp.a11y.PhoneA11yService
 
 /**
- * The orange frame around the screen while Claude is using the phone.
+ * The glowing frame around the screen while Claude is using the phone, in the wallpaper colours.
  *
  * Every tool that looks at or acts on the main screen calls [pulse]. The frame fades in, stays while
  * Claude keeps working, brightens briefly on each action, and fades out [LINGER_MS] after the
@@ -173,11 +173,17 @@ object ControlBorder {
     @SuppressLint("ViewConstructor")
     private class BorderView(context: Context) : View(context) {
         private val d = resources.displayMetrics.density
-        private val orange = 0xFFE8590C.toInt()
-        private val amber = 0xFFFFB020.toInt()
-        private val pink = 0xFFFF4F8B.toInt()
-        private val violet = 0xFF8B5CF6.toInt()
-        private val blue = 0xFF4F7BFF.toInt()
+        // Wallpaper colours (Material You), so the frame, label and cursor match the phone's theme.
+        private fun sys(id: Int, fallback: Long) = runCatching { context.getColor(id) }.getOrDefault(fallback.toInt())
+        private val accent = sys(android.R.color.system_accent1_200, 0xFFD0BCFF)
+        private val accentLight = sys(android.R.color.system_accent1_100, 0xFFEADDFF)
+        private val accentDeep = sys(android.R.color.system_accent1_400, 0xFF9A82DB)
+        private val onAccent = sys(android.R.color.system_accent1_900, 0xFF21005D)
+        private val tertiary = sys(android.R.color.system_accent3_200, 0xFFEFB8C8)
+        private val tertiaryLight = sys(android.R.color.system_accent3_100, 0xFFFFD8E4)
+        private val secondary = sys(android.R.color.system_accent2_200, 0xFFCCC2DC)
+        private val surfaceDark = sys(android.R.color.system_neutral1_900, 0xFF1C1B1F)
+        private val surfacePill = sys(android.R.color.system_neutral1_800, 0xFF313033)
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 8f * d }
         // Soft bands inside the line, so the frame glows against both light and dark apps.
         private val soft = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 26f * d }
@@ -188,7 +194,7 @@ object ControlBorder {
         /** Draw the frame (Claude used the main screen); false shows only the status label. */
         var borderOn = false
             set(v) { field = v; invalidate() }
-        /** Between calls: violet and blue, breathing slowly. While acting: a bright orange glow runs around. */
+        /** Between calls: the tertiary colours, breathing slowly. While acting: a bright glow in the accent colour runs around. */
         var thinking = false
             set(v) { field = v; invalidate() }
         private var flashAt = 0L
@@ -208,9 +214,9 @@ object ControlBorder {
             super.onSizeChanged(w, h, oldw, oldh)
             val cx = w / 2f; val cy = h / 2f
             actingShader = android.graphics.SweepGradient(cx, cy,
-                intArrayOf(orange, amber, 0xFFFFF1C2.toInt(), pink, orange, orange), floatArrayOf(0f, 0.08f, 0.14f, 0.22f, 0.36f, 1f))
+                intArrayOf(accent, accentLight, 0xFFFFFFFF.toInt(), tertiary, accentDeep, accent), floatArrayOf(0f, 0.08f, 0.14f, 0.24f, 0.5f, 1f))
             thinkingShader = android.graphics.SweepGradient(cx, cy,
-                intArrayOf(violet, blue, 0xFFE9D5FF.toInt(), pink, violet, violet), floatArrayOf(0f, 0.15f, 0.25f, 0.38f, 0.6f, 1f))
+                intArrayOf(tertiary, secondary, tertiaryLight, accent, tertiary, tertiary), floatArrayOf(0f, 0.15f, 0.25f, 0.4f, 0.6f, 1f))
         }
 
         fun wake(acting: Boolean) {
@@ -233,7 +239,7 @@ object ControlBorder {
 
         // ---------- status label ----------
         private var label: String? = null
-        private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6161514.toInt() }
+        private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (surfacePill and 0x00FFFFFF) or 0xF2000000.toInt() }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 12f * d }
         private val pill = RectF()
@@ -248,16 +254,19 @@ object ControlBorder {
         private var timelineStart = 0L
         private var cx = -1f
         private var cy = -1f
-        private val arrowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.FILL }
-        private val arrowLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF161514.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.6f * d; strokeJoin = Paint.Join.ROUND }
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = orange; style = Paint.Style.STROKE; strokeWidth = 3f * d }
-        private val handPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 34f * d; textAlign = Paint.Align.CENTER }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f * d }
         private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55000000; style = Paint.Style.FILL }
-        private val arrow = android.graphics.Path().apply {
-            val k = 1.5f * d
-            moveTo(0f, 0f); lineTo(0f, 17f * k); lineTo(4.5f * k, 13f * k); lineTo(7.5f * k, 20f * k)
-            lineTo(10f * k, 19f * k); lineTo(7f * k, 12.5f * k); lineTo(13f * k, 12.5f * k); close()
-        }
+        private val tagText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * d; isFakeBoldText = true }
+        private val shapePath = android.graphics.Path()
+        private val shapeRect = RectF()
+        private val radii = FloatArray(8)
+        /** A hand, as in Material Symbols' pan tool, on a 24-unit grid. */
+        private val hand: android.graphics.Path? = runCatching {
+            androidx.core.graphics.PathParser.createPathFromPathData(
+                "M8 11V6.5a1.5 1.5 0 0 1 3 0V11h.5V5a1.5 1.5 0 0 1 3 0v6h.5V7a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3.6 14a1.5 1.5 0 0 1 2.5-1.6L8 15Z")
+        }.getOrNull()
 
         private fun ease(t: Float) = 1f - (1f - t) * (1f - t)
 
@@ -316,30 +325,67 @@ object ControlBorder {
             invalidate()
         }
 
+        /**
+         * Material 3 Expressive cursor: a teardrop pointer in the wallpaper colour with a "Claude" tag.
+         * On a tap it squeezes into a circle and sends out a ripple; to drag it becomes a rounded
+         * square holding a hand.
+         */
         private fun drawCursor(canvas: Canvas): Boolean {
             val tl = timeline ?: return false
             val f = tl(now - timelineStart)
             if (f == null) { timeline = null; cursorGone(); return false }
             cx = f.x; cy = f.y
             if (f.ring >= 0f) {
-                ringPaint.alpha = (255 * (1f - f.ring)).toInt()
-                canvas.drawCircle(cx, cy, (10f + 40f * f.ring) * d, ringPaint)
-                ringPaint.alpha = (170 * (1f - f.ring)).toInt()
-                canvas.drawCircle(cx, cy, (5f + 20f * f.ring) * d, ringPaint)
+                val k = 1f - f.ring
+                fill.color = accent; fill.alpha = (90 * k).toInt()
+                canvas.drawCircle(cx, cy, (8f + 40f * f.ring) * d, fill)
+                ringPaint.color = accent; ringPaint.alpha = (255 * k).toInt()
+                canvas.drawCircle(cx, cy, (8f + 40f * f.ring) * d, ringPaint)
             }
+            fill.alpha = 255
+            edge.color = surfaceDark
             when (f.mode) {
                 Mode.POINTER -> {
-                    canvas.save(); canvas.translate(cx + 2f * d, cy + 3f * d); canvas.drawPath(arrow, shadow); canvas.restore()
-                    canvas.save(); canvas.translate(cx, cy)
-                    canvas.drawPath(arrow, arrowFill); canvas.drawPath(arrow, arrowLine)
-                    canvas.restore()
+                    // Squeeze: down to 62% and round at the middle of the ripple, then spring back.
+                    val squish = if (f.ring >= 0f) kotlin.math.sin(Math.PI.toFloat() * (f.ring * 2f).coerceAtMost(1f)) else 0f
+                    val size = 22f * d * (1f - 0.38f * squish)
+                    val tip = 2f * d + (size / 2f - 2f * d) * squish
+                    radii.fill(size / 2f); radii[0] = tip; radii[1] = tip
+                    shapeRect.set(cx, cy, cx + size, cy + size)
+                    shapePath.reset(); shapePath.addRoundRect(shapeRect, radii, android.graphics.Path.Direction.CW)
+                    canvas.save(); canvas.translate(1.5f * d, 2.5f * d); canvas.drawPath(shapePath, shadow); canvas.restore()
+                    fill.color = accent
+                    canvas.drawPath(shapePath, fill); canvas.drawPath(shapePath, edge)
+                    drawTag(canvas, cx + 24f * d, cy + 22f * d)
                 }
                 Mode.OPEN, Mode.CLOSED -> {
-                    val glyph = if (f.mode == Mode.CLOSED) "\u270A" else "\u270B"
-                    canvas.drawText(glyph, cx, cy - (handPaint.descent() + handPaint.ascent()) / 2, handPaint)
+                    val size = (if (f.mode == Mode.CLOSED) 38f else 42f) * d
+                    shapeRect.set(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)
+                    val r = size * 0.32f
+                    canvas.save(); canvas.translate(1.5f * d, 3f * d); canvas.drawRoundRect(shapeRect, r, r, shadow); canvas.restore()
+                    fill.color = accent
+                    canvas.drawRoundRect(shapeRect, r, r, fill); canvas.drawRoundRect(shapeRect, r, r, edge)
+                    hand?.let {
+                        val s2 = size * 0.62f / 24f
+                        canvas.save(); canvas.translate(cx - 12f * s2, cy - 12f * s2); canvas.scale(s2, s2)
+                        fill.color = onAccent; canvas.drawPath(it, fill)
+                        canvas.restore()
+                    }
+                    drawTag(canvas, cx + size / 2 + 2f * d, cy + size / 2 - 6f * d)
                 }
             }
             return true
+        }
+
+        private fun drawTag(canvas: Canvas, x: Float, y: Float) {
+            val text = "Claude"
+            val h = 20f * d; val w = tagText.measureText(text) + 16f * d
+            shapeRect.set(x, y, x + w, y + h)
+            radii.fill(h / 2); radii[0] = 3f * d; radii[1] = 3f * d
+            shapePath.reset(); shapePath.addRoundRect(shapeRect, radii, android.graphics.Path.Direction.CW)
+            fill.color = accent; canvas.drawPath(shapePath, fill)
+            tagText.color = onAccent
+            canvas.drawText(text, x + 8f * d, y + h / 2 - (tagText.descent() + tagText.ascent()) / 2, tagText)
         }
 
         // ---------- drawing ----------
@@ -391,8 +437,19 @@ object ControlBorder {
             val top = (barH - h) / 2f
             pill.set(left, top, left + w, top + h)
             canvas.drawRoundRect(pill, h / 2, h / 2, pillPaint)
-            dotPaint.color = if (thinking) violet else orange
-            canvas.drawCircle(left + pad + dot, top + h / 2, dot, dotPaint)
+            // Thinking: a little shape that turns and changes form, like Material's loading indicator.
+            dotPaint.color = if (thinking) tertiary else accent
+            val dcx = left + pad + dot; val dcy = top + h / 2
+            if (thinking) {
+                val t = (now % 1400L) / 1400f
+                val r = dot * 1.5f
+                val corner = r * (0.25f + 0.75f * (0.5f + 0.5f * kotlin.math.cos(t * 2f * Math.PI.toFloat())))
+                canvas.save(); canvas.rotate(t * 360f, dcx, dcy)
+                shapeRect.set(dcx - r, dcy - r, dcx + r, dcy + r)
+                canvas.drawRoundRect(shapeRect, corner, corner, dotPaint)
+                canvas.restore()
+                postInvalidateOnAnimation()
+            } else canvas.drawCircle(dcx, dcy, dot * 1.3f, dotPaint)
             val baseline = top + h / 2 - (textPaint.descent() + textPaint.ascent()) / 2
             canvas.drawText(shown, left + pad + dot * 4, baseline, textPaint)
         }

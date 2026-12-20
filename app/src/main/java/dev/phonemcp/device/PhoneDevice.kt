@@ -96,6 +96,8 @@ class PhoneDevice(private val context: Context) {
     fun borderEdgePx(): Int = (24 * context.resources.displayMetrics.density).roundToInt()
 
     private suspend fun capture(display: Int): Bitmap {
+        // An agent's screen is drawn into Phone MCP's own image buffer.
+        if (display != 0 && dev.phonemcp.agent.AgentHub.isAgentDisplay(display)) return dev.phonemcp.agent.AgentHub.capture(display)
         // screencap only sees physical displays; the background screen is captured by the accessibility service.
         if (display != 0) {
             if (!A11y.connected) throw IllegalStateException("The background screen needs Phone MCP's accessibility service, which isn't running.")
@@ -116,7 +118,7 @@ class PhoneDevice(private val context: Context) {
      * Claude never sees them. Android can't capture the screen without one window, so this is a mask.
      */
     private suspend fun maskFloating(bmp: Bitmap, display: Int): Bitmap {
-        val windows = floating(display).visible
+        val windows = floating(display).all
         if (windows.isEmpty()) return bmp
         val m = if (bmp.isMutable) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp.recycle() }
         val c = android.graphics.Canvas(m)
@@ -287,8 +289,10 @@ class PhoneDevice(private val context: Context) {
      * picture-in-picture and freeform windows. [pkgs] are all such apps, [visible] the windows on screen now.
      * They belong to the user: Claude works in the app under them.
      */
-    class Floating(val pkgs: Set<String>, val visible: List<A11y.AppWindow>) {
+    class Floating(val pkgs: Set<String>, val visible: List<A11y.AppWindow>, val ours: List<A11y.AppWindow> = emptyList()) {
         val isOpen get() = visible.isNotEmpty()
+        /** The user's floating windows and Phone MCP's own agents window: masked in screenshots, taps refused. */
+        val all get() = visible + ours
         companion object { val NONE = Floating(emptySet(), emptyList()) }
     }
 
@@ -312,6 +316,13 @@ class PhoneDevice(private val context: Context) {
 
     suspend fun floating(display: Int = 0): Floating {
         if (display != 0 || !A11y.connected) return Floating.NONE
+        val base = appFloating()
+        // Phone MCP's agents window belongs to the user too: Claude must never press its Allow buttons.
+        val mine = dev.phonemcp.agent.AgentWindow.bounds ?: return base
+        return Floating(base.pkgs + context.packageName, base.visible, listOf(A11y.AppWindow(context.packageName, android.graphics.Rect(mine), false)))
+    }
+
+    private suspend fun appFloating(): Floating {
         floatingCache?.let { (at, f) -> if (System.currentTimeMillis() - at < 800) return f }
         val windows = runCatching { A11y.appWindows(0) }.getOrNull() ?: return Floating.NONE
         // One app on screen (the usual case): nothing floats, and no need to read the task list.
