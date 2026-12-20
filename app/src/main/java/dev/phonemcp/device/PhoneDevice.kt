@@ -150,9 +150,19 @@ class PhoneDevice(private val context: Context) {
             // A second screen's window list can lag behind (Android updates it lazily, more so with
             // several screens): read again a few times before calling it empty.
             var tries = 0
-            while (got.isEmpty() && display != 0 && tries++ < 4) {
+            while (got.isEmpty() && display != 0 && tries++ < 2) {
                 kotlinx.coroutines.delay(250)
                 got = runCatching { A11y.uiTree(display, emptySet()) }.getOrDefault(emptyList())
+            }
+            // Android's accessibility reports a second screen's windows only while that screen is the one
+            // touched last. Give it focus with a touch that is cancelled at once (it presses nothing), then read again.
+            if (got.isEmpty() && display != 0) {
+                Shell.exec("input -d $display motionevent DOWN 1 600; input -d $display motionevent CANCEL 1 600")
+                tries = 0
+                while (got.isEmpty() && tries++ < 3) {
+                    kotlinx.coroutines.delay(250)
+                    got = runCatching { A11y.uiTree(display, emptySet()) }.getOrDefault(emptyList())
+                }
             }
             got
         } else {

@@ -126,8 +126,17 @@ object A11y {
         return nodes
     }
 
-    private const val SECOND_W = 720
-    private const val SECOND_H = 1600
+    private const val SECOND_W = 4000
+    private const val SECOND_H = 4000
+
+    /** How many windows Android reports on a display, and how many of them have readable content (for error messages). */
+    fun windowCount(displayId: Int): Pair<Int, Int> {
+        val service = PhoneA11yService.instance ?: return 0 to 0
+        val ws = windowsFor(service, displayId).filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+        var withRoot = 0
+        for (w in ws) { val r = w.root; if (r != null) { withRoot++; @Suppress("DEPRECATION") r.recycle() } }
+        return ws.size to withRoot
+    }
 
     private fun walk(node: AccessibilityNodeInfo, out: MutableList<UiNode>, area: Rect? = null) {
         if (out.size >= MAX_NODES) return

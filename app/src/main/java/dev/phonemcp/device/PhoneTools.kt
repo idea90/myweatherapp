@@ -171,7 +171,7 @@ class PhoneTools(
     }
 
     internal fun screenName(display: Int) = if (display == 0) "main screen"
-        else dev.phonemcp.agent.AgentHub.nameOf(display)?.let { "$it's screen" } ?: "background screen"
+        else dev.phonemcp.agent.AgentHub.nameOf(display)?.let { "screen of agent $it" } ?: "background screen"
 
     internal fun pausedResult() = ToolResult.error(
         if (settings.takenOver) "The user touched the phone's screen while you were using it, so Phone MCP paused: they took over. " +
@@ -500,7 +500,10 @@ class PhoneTools(
         val nodes = all.filter { (q == null || it.label.contains(q, ignoreCase = true)) && (args.bool("tappable_only") != true || it.clickable) }
         if (nodes.isEmpty() && all.isNotEmpty()) return@tool ToolResult.text("No element matches (the screen has ${all.size}). Call without query or tappable_only to see them all.")
         recheck(display, g.pkg)?.let { return@tool it }
-        if (nodes.isEmpty()) return@tool ToolResult.text("No readable elements. Use screenshot.")
+        if (nodes.isEmpty()) return@tool ToolResult.text(if (display == 0) "No readable elements. Use screenshot." else {
+            val (w, r) = A11y.windowCount(display)
+            "No readable elements on the ${screenName(display)} (Android reports $w window(s) there, $r with content). Use screenshot."
+        })
         val f = device.floating(display)
         val left = ""
         ToolResult.text("Coordinates are in screenshot pixels (scale ${device.coordScale(display)}).$left\n" + nodes.joinToString("\n") { nodeLine(it, display) })

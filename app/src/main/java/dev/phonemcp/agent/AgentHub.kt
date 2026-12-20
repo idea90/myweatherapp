@@ -38,9 +38,12 @@ class AgentCall(val name: String) : kotlin.coroutines.AbstractCoroutineContextEl
  */
 object AgentHub {
     const val MAX = 4
-    const val WIDTH = 720
-    const val HEIGHT = 1600
-    const val DPI = 320
+    // Same size in dp as a 720x1600 screen at 320 dpi (apps lay out the same), with 44% fewer pixels to draw and copy.
+    const val WIDTH = 540
+    const val HEIGHT = 1200
+    const val DPI = 240
+    /** Agent screens are capped at this many frames a second (Android 14+), so they cost the phone far less. */
+    private const val FPS = 20f
 
     enum class CursorKind { TAP, HOLD, DRAG }
 
@@ -111,7 +114,10 @@ object AgentHub {
         val dm = context.getSystemService(DisplayManager::class.java)
         val base = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         // Hidden flags: supports touch (1 << 6) and remove its apps when it goes (1 << 8). Older builds may refuse them.
-        val display = runCatching { dm.createVirtualDisplay("Phone MCP: $clean", WIDTH, HEIGHT, DPI, reader.surface, base or (1 shl 6) or (1 shl 8)) }.getOrNull()
+        val withHidden = base or (1 shl 6) or (1 shl 8)
+        val display = (if (android.os.Build.VERSION.SDK_INT >= 34) runCatching { capped(dm, clean, reader, withHidden) }.getOrNull()
+            ?: runCatching { capped(dm, clean, reader, base) }.getOrNull() else null)
+            ?: runCatching { dm.createVirtualDisplay("Phone MCP: $clean", WIDTH, HEIGHT, DPI, reader.surface, withHidden) }.getOrNull()
             ?: runCatching { dm.createVirtualDisplay("Phone MCP: $clean", WIDTH, HEIGHT, DPI, reader.surface, base) }.getOrNull()
         if (display == null) {
             reader.close(); thread.quitSafely()
@@ -123,6 +129,13 @@ object AgentHub {
         agents[key(clean)] = agent
         publish()
         agent.displayId
+    }
+
+    @androidx.annotation.RequiresApi(34)
+    private fun capped(dm: DisplayManager, name: String, reader: ImageReader, flags: Int): VirtualDisplay? {
+        val config = android.hardware.display.VirtualDisplayConfig.Builder("Phone MCP: $name", WIDTH, HEIGHT, DPI)
+            .setSurface(reader.surface).setFlags(flags).setRequestedRefreshRate(FPS).build()
+        return dm.createVirtualDisplay(config, null, null)
     }
 
     suspend fun stop(name: String): Boolean = lock.withLock {
@@ -162,19 +175,20 @@ object AgentHub {
     /**
      * Frames come as fast as the agent's app draws. Copying each one (and scaling it for the pane) is
      * what made the phone stutter with two agents, so only the newest frame is kept, and it is copied
-     * every 250 ms while its pane is on screen, every 1.5 s while hidden, and at once for a screenshot.
+     * every 250 ms while its pane is on screen, and otherwise only when a screenshot needs it.
      */
     private fun onFrame(a: Agent, r: ImageReader) {
         val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return
         synchronized(a.lock) { runCatching { a.pending?.close() }; a.pending = img }
-        val due = a.lastCopy + intervalFor(a)
-        if (a.wantFull || SystemClock.uptimeMillis() >= due) process(a)
+        if (a.wantFull) { process(a); return }
+        // Hidden or folded: keep only the newest frame, and copy it when a screenshot asks for it.
+        if (!shown(a)) return
+        val due = a.lastCopy + 250
+        if (SystemClock.uptimeMillis() >= due) process(a)
         else if (!a.scheduled) { a.scheduled = true; a.handler.postAtTime({ a.scheduled = false; process(a) }, due) }
     }
 
     private fun shown(a: Agent) = !a.hidden && AgentWindow.size.value != AgentWindow.Size.MINI && AgentWindow.bounds != null
-
-    private fun intervalFor(a: Agent) = if (shown(a)) 250L else 1_500L
 
     private fun process(a: Agent) {
         synchronized(a.lock) {
