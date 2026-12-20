@@ -139,6 +139,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("cursor", true)
         set(v) = p.edit().putBoolean("cursor", v).apply()
 
+    /** How many pictures a second each agent's pane in the agents window shows (5 to 60). */
+    var agentPaneFps: Int
+        get() = p.getInt("agent_pane_fps", 30)
+        set(v) = p.edit().putInt("agent_pane_fps", v.coerceIn(5, 60)).apply()
+
     /** The orange frame around the screen while Claude uses it. */
     var borderEnabled: Boolean
         get() = p.getBoolean("border", true)

@@ -349,6 +349,7 @@ class McpService : Service() {
         ControlBorder.enabled = prefs.borderEnabled
         ControlBorder.statusEnabled = prefs.statusLabel
         ControlBorder.cursorEnabled = prefs.cursor
+        dev.phonemcp.agent.AgentHub.paneFps = prefs.agentPaneFps
         ControlBorder.attach(this)
     }
 

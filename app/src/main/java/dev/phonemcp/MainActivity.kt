@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -86,6 +87,7 @@ import dev.phonemcp.ui.RadioRow
 import dev.phonemcp.ui.Rule
 import dev.phonemcp.ui.SectionHeader
 import dev.phonemcp.ui.SolidButton
+import dev.phonemcp.ui.StackedRow
 import dev.phonemcp.ui.TextAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -256,6 +258,12 @@ private fun HomeScreen(onOpen: (String) -> Unit) {
         var cursor by remember { mutableStateOf(prefs.cursor) }
         ListRow("Claude's cursor", "A pointer where Claude taps, a hand when it drags") {
             PlainSwitch(cursor, { on -> cursor = on; prefs.cursor = on; ControlBorder.cursorEnabled = on })
+        }
+        var paneFps by remember { mutableFloatStateOf(prefs.agentPaneFps.toFloat()) }
+        StackedRow("Agent pane smoothness: ${paneFps.toInt()} pictures a second",
+            "How smoothly the agents window shows each agent's screen. Lower is lighter on the phone. Applies at once.") {
+            Slider(value = paneFps, onValueChange = { paneFps = it; dev.phonemcp.agent.AgentHub.paneFps = it.toInt() }, valueRange = 5f..60f,
+                onValueChangeFinished = { prefs.agentPaneFps = paneFps.toInt() })
         }
         var keepOn by remember { mutableStateOf(prefs.keepScreenOn) }
         ListRow("Keep screen on", "While Claude is working, until 2 min after its last action") {
