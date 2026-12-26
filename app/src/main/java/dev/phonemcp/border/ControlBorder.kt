@@ -72,10 +72,11 @@ object ControlBorder {
 
     internal fun cursorGone() { cursorVisible = false }
 
-    private const val THINKING = "Claude is thinking…"
+    /** Who is using the phone, on the label and the cursor: Claude, or a connected app. */
+    @Volatile var who = "Claude"
     private val toThinking = Runnable {
         view?.thinking = true
-        if (statusEnabled) view?.setLabel(THINKING)
+        if (statusEnabled) view?.setLabel("$who is thinking…")
     }
 
     /**
@@ -386,7 +387,7 @@ object ControlBorder {
         }
 
         private fun drawTag(canvas: Canvas, x: Float, y: Float) {
-            val text = "Claude"
+            val text = who
             val h = 20f * d; val w = tagText.measureText(text) + 16f * d
             shapeRect.set(x, y, x + w, y + h)
             radii.fill(h / 2); radii[0] = 3f * d; radii[1] = 3f * d

@@ -123,14 +123,14 @@ private fun ApprovalContent(onEmpty: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.tertiaryContainer))
             Spacer(Modifier.width(14.dp))
-            Text(if (r.agent != null) "${r.agent} is asking" else "Claude is asking", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.tertiary)
+            Text(if (r.agent != null) "${r.agent} is asking" else "${r.who} is asking", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.tertiary)
         }
         Spacer(Modifier.height(12.dp))
         Text(r.title, style = MaterialTheme.typography.headlineLarge, color = Palette.Ink)
         Spacer(Modifier.height(12.dp))
         Text(r.detail, style = MaterialTheme.typography.bodyLarge, color = Palette.Ink2)
         Spacer(Modifier.height(32.dp))
-        SolidButton("Allow once", modifier = Modifier.fillMaxWidth(),
+        SolidButton(if (r.sessionKey != null) "Allow this step only" else "Allow once", modifier = Modifier.fillMaxWidth(),
             onClick = { if (ready()) Approvals.decide(r.id, Decision.ALLOW_ONCE) })
         if (r.sessionKey != null) {
             Spacer(Modifier.height(10.dp))
@@ -141,7 +141,7 @@ private fun ApprovalContent(onEmpty: () -> Unit) {
         OutlineButton("Deny", color = Palette.Red, modifier = Modifier.fillMaxWidth(),
             onClick = { if (ready()) Approvals.decide(r.id, Decision.DENY) })
         Spacer(Modifier.height(20.dp))
-        Text("Claude can't press these buttons. While this is on screen, its taps and typing on the main screen are refused.",
+        Text("${r.who} can't press these buttons. While this is on screen, its taps and typing on the main screen are refused.",
             style = MaterialTheme.typography.bodySmall, color = Palette.Ink3)
     }
 }

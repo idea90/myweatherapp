@@ -332,6 +332,21 @@ object A11y {
         return labelOf(target) ?: target.className?.toString()?.substringAfterLast('.') ?: "element"
     }
 
+    /** The label of the button (or other element) at (x, y), with the texts inside it, or null when there is none. Empty space in a page has no label. */
+    fun labelAt(displayId: Int, skip: Set<String>, x: Int, y: Int): String? {
+        val hit = nodeAt(displayId, skip, x, y) ?: return null
+        val button = hit.climb { it.isClickable }
+        val parts = ArrayList<String>()
+        fun collect(n: AccessibilityNodeInfo) {
+            if (parts.size >= 12 || n.isPassword || n.isEditable) return
+            listOf(n.text, n.contentDescription, n.viewIdResourceName?.substringAfter(":id/")).forEach { t -> t?.toString()?.takeIf { it.isNotBlank() }?.let(parts::add) }
+            // Without a button here, this may be the whole page: what else is on it doesn't count.
+            if (button != null) for (i in 0 until n.childCount) n.getChild(i)?.let(::collect)
+        }
+        collect(button ?: hit)
+        return parts.joinToString(" | ").ifEmpty { null }
+    }
+
     /** Clicks what is at (x, y) through accessibility. Returns its label, or null when nothing there can be clicked. */
     fun clickAt(displayId: Int, skip: Set<String>, x: Int, y: Int, long: Boolean): String? {
         val hit = nodeAt(displayId, skip, x, y) ?: return null

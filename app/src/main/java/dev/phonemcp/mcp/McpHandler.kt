@@ -35,6 +35,11 @@ object Content {
     fun image(base64: String, mimeType: String) = buildJsonObject {
         put("type", "image"); put("data", base64); put("mimeType", mimeType)
     }
+    /** MCP has no content type for video, so it goes as an embedded file. */
+    fun video(base64: String) = buildJsonObject {
+        put("type", "resource")
+        putJsonObject("resource") { put("uri", "phonemcp://screen.mp4"); put("mimeType", "video/mp4"); put("blob", base64) }
+    }
 }
 
 /** What the HTTP layer should send back. body == null means no body (202). */

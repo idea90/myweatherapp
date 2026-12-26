@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
 private fun AppAccessScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val policy = remember { AppPolicy(ctx) }
-    val guard = remember { AppGuard.default(ctx.packageName) }
+    val guard = remember { AppGuard.default(ctx.packageName, dev.phonemcp.link.Links.book(ctx)::packages) }
     val apps = remember { PhoneDevice(ctx).launchableApps().map { it.label to it.pkg } }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         AppPolicyScreen(policy, apps, alwaysBlocked = { guard.reasonBlocked(it) != null }, onBack = onBack)
@@ -215,6 +215,20 @@ private fun HomeScreen(onOpen: (String) -> Unit) {
             var count by remember { mutableIntStateOf(oauth.signedInCount()) }
             ListRow("Sign out all connectors", if (count == 0) "None signed in" else "$count signed in",
                 enabled = count > 0, titleColor = Palette.Red, onClick = { oauth.signOutAll(); count = 0 })
+        }
+
+        val links = remember { dev.phonemcp.link.Links.book(ctx) }
+        var linked by remember { mutableStateOf(links.all()) }
+        // An app may have been connected on another screen meanwhile.
+        androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { linked = links.all(); onPauseOrDispose { } }
+        if (linked.isNotEmpty()) {
+            Rule(Modifier.padding(top = 12.dp))
+            SectionHeader("Connected apps on this phone")
+            linked.forEach { app ->
+                ListRow(app.name, "Its AI can control this phone. It asks before each app.") {
+                    TextAction("Disconnect", color = Palette.Red, onClick = { links.remove(app.pkg); linked = links.all() })
+                }
+            }
         }
 
         Rule(Modifier.padding(top = 12.dp))
