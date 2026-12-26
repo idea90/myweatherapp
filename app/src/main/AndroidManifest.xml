@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Nothing may cover the question whether another app may control the phone. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- Granted through root (appops) on Start: lets the approval prompt open while another app is in front. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- App names for notifications and the App access list (sideloaded app, no store policy applies). -->
@@ -45,6 +47,25 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local MCP server that lets the user's AI assistant see and control this phone" />
+        </service>
+
+        <!-- Apps on this phone, such as Hoppi, connect here. Both check which app is asking; see the link package. -->
+        <activity
+            android:name=".link.ConnectActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.PhoneMcp">
+            <intent-filter>
+                <action android:name="dev.phonemcp.action.CONNECT_APP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".link.LinkService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.phonemcp.action.LOCAL_LINK" />
+            </intent-filter>
         </service>
 
         <!-- Approval prompt. Claude's input is refused while it shows (see PhoneTools.gate). -->

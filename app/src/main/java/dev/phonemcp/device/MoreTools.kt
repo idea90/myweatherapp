@@ -10,6 +10,8 @@ import android.net.NetworkCapabilities
 import android.util.Base64
 import androidx.core.content.FileProvider
 import dev.phonemcp.clip.Clipboard
+import dev.phonemcp.link.Caller
+import dev.phonemcp.link.callerName
 import dev.phonemcp.mcp.Content
 import dev.phonemcp.mcp.Tool
 import dev.phonemcp.mcp.ToolResult
@@ -21,6 +23,7 @@ import dev.phonemcp.policy.Approvals
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
@@ -80,8 +83,8 @@ internal fun PhoneTools.notificationAction(): Tool = tool("notification_action",
     val action = n.actions.getOrNull(index)
         ?: return@tool ToolResult.error("That notification has no button $index. It has: " +
             n.actions.mapIndexed { i, a -> "$i \"${a.title}\"" }.joinToString(", ").ifEmpty { "no buttons" } + ".")
-    if (policy.askBeforeNotificationActions) {
-        val title = if (reply != null) "Let Claude send this reply?" else "Let Claude press \"${action.title}\"?"
+    if (policy.askBeforeNotificationActions || currentCoroutineContext()[Caller] != null) {
+        val title = if (reply != null) "Let ${callerName()} send this reply?" else "Let ${callerName()} press \"${action.title}\"?"
         val detail = buildString {
             append("${n.appLabel}: ${n.title}".take(150))
             if (reply != null) append("\n\nReply:\n${reply.take(300)}${if (reply.length > 300) "…" else ""}")
@@ -107,8 +110,8 @@ internal fun PhoneTools.getClipboard(): Tool = tool("get_clipboard", "Read clipb
         "Text an app marked as sensitive (like a copied password) is never returned. The user may have to approve this on the phone.",
     schema {}, readOnly = true) { _ ->
     basicGate()?.let { return@tool it }
-    access(policy.clipboardRead, "reading the clipboard", "Let Claude read your clipboard?",
-        "Claude wants to read what you last copied.", "clipboard")?.let { return@tool it }
+    access(policy.clipboardRead, "reading the clipboard", "Let ${callerName()} read your clipboard?",
+        "${callerName()} wants to read what you last copied.", "clipboard")?.let { return@tool it }
     val c = Clipboard.read(context) ?: return@tool ToolResult.error("Couldn't read the clipboard (Phone MCP's window didn't get focus). Try again.")
     when {
         c.sensitive -> ToolResult.error("The clipboard holds something the app marked as sensitive (like a password), so Phone MCP doesn't read it.")
@@ -130,8 +133,8 @@ internal fun PhoneTools.setClipboard(): Tool = tool("set_clipboard", "Set clipbo
 
 private suspend fun PhoneTools.filesGate(): ToolResult? {
     basicGate(needsPromptFree = false)?.let { return it }
-    return access(policy.files, "file access", "Let Claude use your files?",
-        "Claude wants to list, read or share files in your phone's storage (not apps' private data).", "files")
+    return access(policy.files, "file access", "Let ${callerName()} use your files?",
+        "${callerName()} wants to list, read or share files in your phone's storage (not apps' private data).", "files")
 }
 
 /** Resolves [input] to a real path inside shared storage, or explains why not. */
@@ -266,7 +269,7 @@ internal fun PhoneTools.runShell(): Tool = tool("run_shell", "Run shell command"
     }, readOnly = false, destructive = true) { args ->
     basicGate()?.let { return@tool it }
     val command = args.str("command")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("missing 'command'")
-    access(policy.shell, "shell commands", "Let Claude run this command?",
+    access(policy.shell, "shell commands", "Let ${callerName()} run this command?",
         "${command.take(600)}${if (command.length > 600) "…" else ""}\n\nIt runs as ${Shell.describe().lowercase()}" +
             (if (Shell.backend == Backend.ROOT) ", so it can change anything on the phone." else "."), null)?.let { return@tool it }
     val timeout = ((args.num("timeout_seconds") ?: 20.0).coerceIn(1.0, 40.0) * 1000).toLong()
@@ -287,8 +290,8 @@ internal fun PhoneTools.readLogcat(): Tool = tool("read_logcat", "Read system lo
         prop("query", "string", "Only lines containing this text (case-insensitive)")
     }, readOnly = true) { args ->
     basicGate()?.let { return@tool it }
-    access(policy.logcat, "reading the system log", "Let Claude read the system log?",
-        "Claude wants to read the phone's recent log messages, which can include details from any app.", "logcat")?.let { return@tool it }
+    access(policy.logcat, "reading the system log", "Let ${callerName()} read the system log?",
+        "${callerName()} wants to read the phone's recent log messages, which can include details from any app.", "logcat")?.let { return@tool it }
     val lines = (args.num("lines") ?: 100.0).toInt().coerceIn(1, 500)
     val level = when (args.str("level")?.lowercase()) { "verbose" -> "V"; "debug" -> "D"; "warn" -> "W"; "error" -> "E"; else -> "I" }
     val pkg = args.str("package")?.takeIf { it.isNotBlank() }
@@ -369,7 +372,7 @@ internal fun PhoneTools.changeSetting(): Tool = tool("change_setting", "Change s
         args.str("value") ?: throw IllegalArgumentException("missing 'value'"))
     if (change is SettingChange.Wifi && !change.on && onWifi())
         return@tool ToolResult.error("Phone MCP's connection runs over Wi-Fi, so turning it off would cut you off. Ask the user to do it.")
-    access(policy.settingsChange, "changing settings", "Let Claude change settings?",
+    access(policy.settingsChange, "changing settings", "Let ${callerName()} change settings?",
         "First change: ${change.describe()}. Allowing for the session also covers later changes to Wi-Fi, Bluetooth, brightness, volume and Do Not Disturb.",
         "settings")?.let { return@tool it }
     val ok: Boolean = when (change) {

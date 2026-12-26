@@ -4,6 +4,8 @@ import android.content.Context
 import dev.phonemcp.a11y.A11y
 import dev.phonemcp.border.ControlBorder
 import dev.phonemcp.display.BackgroundDisplay
+import dev.phonemcp.link.Caller
+import dev.phonemcp.link.callerName
 import dev.phonemcp.mcp.AppGuard
 import dev.phonemcp.mcp.Content
 import dev.phonemcp.mcp.Tool
@@ -23,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import dev.phonemcp.activity.ActivityLog
 import kotlinx.serialization.json.JsonObject
@@ -183,25 +186,58 @@ class PhoneTools(
 
     /** Asks the user on the phone. Returns null when allowed, else the result to give Claude. */
     internal suspend fun approval(title: String, detail: String, sessionKey: String?): ToolResult? =
-        when (Approvals.request(context, title, detail, sessionKey)) {
-            Decision.ALLOW_ONCE, Decision.ALLOW_SESSION -> null
+        when (Approvals.request(context, title, detail, sessionKey?.let { scoped(it) })) {
+            Decision.ALLOW_ONCE, Decision.ALLOW_SESSION -> { promptGone(); null }
             Decision.DENY -> ToolResult.error("The user said no on the phone (\"$title\"). Don't retry; ask them what they want instead.")
             null -> ToolResult.error("Waiting for the user to answer a prompt on the phone (\"$title\"). " +
                 "Call the same tool again in a few seconds to keep waiting; don't do anything else on the phone meanwhile.")
         }
 
+    /** Whether a prompt is showing. Gives the user some time to answer it first, so the AI doesn't have to keep calling. */
+    private suspend fun promptStaysOpen(): Boolean {
+        if (Approvals.pending.value == null) return false
+        if (device.foregroundPackage(0) != context.packageName) Approvals.showAgain()
+        if (kotlinx.coroutines.withTimeoutOrNull(20_000) { Approvals.pending.first { it == null } } == null && Approvals.pending.value != null) return true
+        promptGone()
+        return false
+    }
+
+    /** The prompt takes a moment to close, and a tap must not land on it. */
+    private suspend fun promptGone() {
+        repeat(10) {
+            if (device.foregroundPackage(0) != context.packageName) return
+            delay(200)
+        }
+    }
+
+    /** What the user allows one app for a session doesn't count for another, or for Claude. */
+    private suspend fun scoped(key: String) = currentCoroutineContext()[Caller]?.let { "${it.pkg}|$key" } ?: key
+    internal suspend fun grantedForSession(pkg: String) = Approvals.isGrantedForSession(scoped(sessionKey(pkg)))
+
+    /** The home screen: connected apps may use it without asking, since the apps opened from it ask for themselves. */
+    private val homeApp by lazy {
+        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+        context.packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    }
+
+    /** The user's setting for an app. The AI of a connected app always asks first, even where Claude may go ahead. */
+    internal suspend fun modeOf(pkg: String): AppMode {
+        val mode = policy.mode(pkg)
+        return if (mode == AppMode.ALLOW && currentCoroutineContext()[Caller] != null && pkg != homeApp) AppMode.ASK else mode
+    }
+
     /** Hard block list, then the user's per-app setting. [interactive]: may show an approval prompt for Ask apps. */
     internal suspend fun appAccess(pkg: String, display: Int, interactive: Boolean = true): ToolResult? {
         guard.reasonBlocked(pkg)?.let { return ToolResult.error(it) }
-        return when (policy.mode(pkg)) {
+        return when (modeOf(pkg)) {
             AppMode.ALLOW -> null
-            AppMode.BLOCK -> ToolResult.error("The user doesn't let Claude use ${device.appLabel(pkg)}. " +
+            AppMode.BLOCK -> ToolResult.error("The user doesn't let you use ${device.appLabel(pkg)}. " +
                 "They can change this in Phone MCP → App access.")
             AppMode.ASK -> {
-                if (Approvals.isGrantedForSession(sessionKey(pkg))) return null
+                if (grantedForSession(pkg)) return null
                 if (!interactive) return ToolResult.error("The screen changed to ${device.appLabel(pkg)}, which needs the user's OK first. Look again.")
                 val label = device.appLabel(pkg)
-                approval("Let Claude use $label?", "Claude wants to see and control $label on the ${screenName(display)}.", sessionKey(pkg))
+                approval("Let ${callerName()} use $label?", "${callerName()} wants to see and control $label on the ${screenName(display)}.", sessionKey(pkg))
             }
         }
     }
@@ -250,8 +286,8 @@ class PhoneTools(
     internal suspend fun gate(acting: Boolean, display: Int): Checked {
         if (settings.paused) return Checked(pausedResult(), null)
         if (acting && device.isLocked()) return Checked(ToolResult.error("The phone is locked. Ask the user to unlock it. Phone MCP never enters PINs or passwords."), null)
-        // An approval prompt is on the main screen: no input there until the user has answered it.
-        if (acting && display == 0 && Approvals.pending.value != null)
+        // An approval prompt is on the main screen: nothing to see or do there until the user has answered it.
+        if (display == 0 && promptStaysOpen())
             return Checked(ToolResult.error("An approval prompt is showing on the phone. Wait for the user to answer it; don't try to tap it."), null)
         // On a second screen accessibility may see no windows at all (an app that hasn't drawn its views yet):
         // the app is then read from the task list, so a blocked app there is still refused.
@@ -277,6 +313,7 @@ class PhoneTools(
     internal suspend fun shotContent(display: Int, before: String?, area: Area? = null, scale: Float? = null): List<JsonObject> {
         // A crop keeps the screen's tool coordinates, so by default it is drawn at that same scale.
         val sc = scale ?: if (area != null) device.coordScale(display) else settings.screenshotScale
+        if (currentCoroutineContext()[Caller]?.video == true) return clipContent(display, before, area, sc, 2.0).content
         val s = device.screenshot(sc, settings.screenshotQuality, display, area)
         recheck(display, before)?.let { r -> return r.content }
         return listOf(Content.text(shotNote(display, s)), Content.image(s.jpegBase64, "image/jpeg"))
@@ -413,10 +450,12 @@ class PhoneTools(
             val ctx = CurrentCall(name, System.currentTimeMillis()) + (agent?.let { dev.phonemcp.agent.AgentCall(it) } ?: kotlin.coroutines.EmptyCoroutineContext)
             val result = withContext(ctx) {
                 val live = !settings.paused
-                val status = statusText(name, args)
+                val who = callerName()
+                val status = statusText(name, args).let { if (it.startsWith("Claude ")) who + it.removePrefix("Claude") else it }
+                if (live && named == null) ControlBorder.who = who
                 // An agent's call shows in its pane. A call naming an agent that isn't there (closed, or a typo)
                 // fails without lighting up the main screen's border, which the user would read as Claude on it.
-                if (agent != null) dev.phonemcp.agent.AgentHub.begin(agent, if (live) status.removePrefix("Claude is ").replaceFirstChar { it.uppercase() } else null)
+                if (agent != null) dev.phonemcp.agent.AgentHub.begin(agent, if (live) status.removePrefix("$who is ").replaceFirstChar { it.uppercase() } else null)
                 else if (live && named == null) ControlBorder.status(status)
                 try { body(args) } finally {
                     if (agent != null) dev.phonemcp.agent.AgentHub.end(agent)
@@ -493,6 +532,7 @@ class PhoneTools(
         val g = gate(acting = false, display); g.error?.let { return@tool it }
         val area = regionOf(args, display)
         val scale = args.num("scale")?.toFloat() ?: if (area != null) device.coordScale(display) else settings.screenshotScale
+        if (currentCoroutineContext()[Caller]?.video == true) return@tool clipContent(display, g.pkg, area, scale, args.num("seconds") ?: 2.0)
         val s = device.screenshot(scale, settings.screenshotQuality, display, area)
         recheck(display, g.pkg)?.let { return@tool it }
         ToolResult(listOf(Content.text(shotNote(display, s)), Content.image(s.jpegBase64, "image/jpeg")))
@@ -535,6 +575,7 @@ class PhoneTools(
         val x = device.toScreen(args.reqNum("x"), display); val y = device.toScreen(args.reqNum("y"), display)
         val f = device.floating(display)
         floatingCheck(f, x to y)?.let { return@tool it }
+        riskCheck(display, g.pkg, x, y)?.let { return@tool it }
         record(dev.phonemcp.macro.MacroStep.Tap(x, y, displayName(display)))
         val at = "(${args.reqNum("x").roundToInt()}, ${args.reqNum("y").roundToInt()})"
         if (f.isOpen) {
@@ -558,6 +599,7 @@ class PhoneTools(
         val n = device.nodeById(id, display) ?: return@tool ToolResult.error("No element #$id in the last UI tree of the ${screenName(display)}. Call get_ui_tree again.")
         val f = device.floating(display)
         floatingCheck(f, n.cx to n.cy)?.let { return@tool it }
+        riskCheck(display, g.pkg, n.cx, n.cy, n.label)?.let { return@tool it }
         record(dev.phonemcp.macro.MacroStep.Tap(n.cx, n.cy, displayName(display)))
         if (f.isOpen) {
             if (A11y.clickNode(display, f.pkgs, n, long = false) != null)
@@ -631,10 +673,11 @@ class PhoneTools(
         val text = args.str("text") ?: throw IllegalArgumentException("missing 'text'")
         val f = device.floating(display)
         if (!f.isOpen && focusedIsPassword(display)) return@tool ToolResult.error("The focused field is a password field. Phone MCP never types passwords; ask the user to enter it.")
-        if (policy.askBeforeTyping) {
+        if (policy.askBeforeTyping || (args.bool("submit") == true && enterIsRisky(display))) {
             val where = g.pkg?.let { device.appLabel(it) } ?: "the ${screenName(display)}"
             val submit = if (args.bool("submit") == true) " and press Enter" else ""
-            approval("Let Claude type this$submit?", "In $where:\n\n${text.take(300)}${if (text.length > 300) "…" else ""}", null)?.let { return@tool it }
+            approval("Let ${callerName()} type this$submit?", "In $where:\n\n${text.take(300)}${if (text.length > 300) "…" else ""}", null)?.let { return@tool it }
+            backInFront(display, g.pkg)?.let { return@tool it }
         }
         val submit = args.bool("submit") == true
         record(dev.phonemcp.macro.MacroStep.Type(text, submit, displayName(display)))
@@ -697,6 +740,11 @@ class PhoneTools(
                 return@tool ToolResult.error("The user's floating ${floatingName(focusedFloat)} window has the keyboard, so '$key' would go there" +
                     (if (key == "back") " and close it" else "") + ". Use tap or type_text (submit=true for Enter) instead, or ask the user to collapse it.")
             pkg = g.pkg
+            if (key == "enter" && enterIsRisky(display)) {
+                val where = pkg?.let { device.appLabel(it) } ?: "the ${screenName(display)}"
+                approval("Let ${callerName()} press Enter?", "In $where. This can send what is typed, or press the selected button.", null)?.let { return@tool it }
+                backInFront(display, pkg)?.let { return@tool it }
+            }
         }
         record(dev.phonemcp.macro.MacroStep.Key(key, displayName(display)))
         device.keyEvent(code, display)
@@ -713,7 +761,7 @@ class PhoneTools(
             .map { a ->
                 val mark = when {
                     guard.reasonBlocked(a.pkg) != null || policy.mode(a.pkg) == AppMode.BLOCK -> " (blocked)"
-                    policy.mode(a.pkg) == AppMode.ASK && !Approvals.isGrantedForSession(sessionKey(a.pkg)) -> " (asks first)"
+                    modeOf(a.pkg) == AppMode.ASK && !grantedForSession(a.pkg) -> " (asks first)"
                     else -> ""
                 }
                 "${a.label} — ${a.pkg}$mark"
@@ -728,7 +776,7 @@ class PhoneTools(
         val display = displayOf(args)
         if (settings.paused) return@tool pausedResult()
         if (device.isLocked()) return@tool ToolResult.error("The phone is locked. Ask the user to unlock it.")
-        if (display == 0 && Approvals.pending.value != null) return@tool ToolResult.error("An approval prompt is showing on the phone. Wait for the user to answer it.")
+        if (display == 0 && promptStaysOpen()) return@tool ToolResult.error("An approval prompt is showing on the phone. Wait for the user to answer it.")
         val pkg = args.str("package") ?: throw IllegalArgumentException("missing 'package'")
         appAccess(pkg, display)?.let { return@tool it }
         if (display == 0) mainUsed(acting = true)
@@ -747,7 +795,7 @@ class PhoneTools(
         appAccess(pkg, 0)?.let { return@tool it }
         if (policy.askBeforeClosingApps) {
             val label = device.appLabel(pkg)
-            approval("Let Claude close $label?", "Claude wants to force-stop $label. Anything unsaved in it is lost.", null)?.let { return@tool it }
+            approval("Let ${callerName()} close $label?", "${callerName()} wants to force-stop $label. Anything unsaved in it is lost.", null)?.let { return@tool it }
         }
         mainUsed(acting = true)
         device.closeApp(pkg)
@@ -1000,7 +1048,7 @@ class PhoneTools(
         var hidden = 0
         val shown = Notifications.list().mapNotNull { n ->
             if (guard.reasonBlocked(n.pkg) != null || policy.mode(n.pkg) == AppMode.BLOCK) { hidden++; return@mapNotNull null }
-            val masked = policy.mode(n.pkg) == AppMode.ASK && !Approvals.isGrantedForSession(sessionKey(n.pkg))
+            val masked = modeOf(n.pkg) == AppMode.ASK && !grantedForSession(n.pkg)
             if (q != null && !(n.appLabel.lowercase().contains(q) || (!masked && (n.title.lowercase().contains(q) || n.text.lowercase().contains(q))))) return@mapNotNull null
             buildString {
                 appendLine("key: ${n.key}")
@@ -1031,7 +1079,7 @@ class PhoneTools(
         val n = findNotification(key) ?: return@tool ToolResult.error("No notification with that key now. Call list_notifications again.")
         appAccess(n.pkg, 0)?.let { return@tool it }
         if (policy.askBeforeOpeningNotifications) {
-            approval("Let Claude open this notification?", "${n.appLabel}: ${n.title}".take(200), null)?.let { return@tool it }
+            approval("Let ${callerName()} open this notification?", "${n.appLabel}: ${n.title}".take(200), null)?.let { return@tool it }
         }
         mainUsed(acting = true)
         if (!Notifications.open(key)) return@tool ToolResult.error("This notification can't be opened (it has no tap action, or it was removed).")

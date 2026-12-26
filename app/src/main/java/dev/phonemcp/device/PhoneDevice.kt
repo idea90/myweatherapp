@@ -48,8 +48,17 @@ class PhoneDevice(private val context: Context) {
      * Screenshot at [scale]. With [crop] (screen pixels) only that part is returned, and the tool
      * coordinates of the screen stay as they were, so taps still use the last full screenshot's pixels.
      */
-    suspend fun screenshot(scale: Float, quality: Int, display: Int = 0, crop: Area? = null): Screenshot = withContext(Dispatchers.IO) {
-        val full = maskFloating(capture(display), display)
+    suspend fun screenshot(scale: Float, quality: Int, display: Int = 0, crop: Area? = null): Screenshot {
+        val (scaled, shot) = picture(scale, display, crop)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 95), out)
+        scaled.recycle()
+        return Screenshot(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), shot.width, shot.height, shot.fullWidth, shot.fullHeight, shot.looksBlack, shot.area)
+    }
+
+    /** The masked, cropped and scaled picture, and its sizes (without JPEG). [forVideo]: captured the fast way, for several a second. */
+    suspend fun picture(scale: Float, display: Int, crop: Area?, forVideo: Boolean = false): Pair<Bitmap, Screenshot> = withContext(Dispatchers.IO) {
+        val full = maskFloating(if (forVideo && display == 0 && A11y.connected) A11y.screenshot(0) else capture(display), display)
         val area = crop?.let { Frames.clamp(it, full.width, full.height) ?: throw IllegalArgumentException("region is outside the screen") }
         val bmp = if (area == null) full else Bitmap.createBitmap(full, area.left, area.top, area.width, area.height)
         val s = scale.coerceIn(0.1f, 1f)
@@ -57,14 +66,11 @@ class PhoneDevice(private val context: Context) {
         val h = (bmp.height * s).roundToInt().coerceAtLeast(1)
         val scaled = if (s == 1f) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
         val black = isMostlyBlack(scaled)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 95), out)
         if (area == null) scales[display] = s
-        val result = Screenshot(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), w, h, full.width, full.height, black, area)
-        if (scaled !== bmp) scaled.recycle()
-        if (bmp !== full) bmp.recycle()
-        full.recycle()
-        result
+        val result = Screenshot("", w, h, full.width, full.height, black, area)
+        if (bmp !== scaled) bmp.recycle()
+        if (full !== bmp && full !== scaled) full.recycle()
+        scaled to result
     }
 
     /** Small grey copy of the screen for change detection (see [Frames]). */

@@ -28,6 +28,8 @@ data class ApprovalRequest(
     val createdAt: Long,
     /** The sub-agent that asked, or null for the main Claude. */
     val agent: String? = null,
+    /** Claude, or the connected app whose AI is asking. */
+    val who: String = "Claude",
 )
 
 object Approvals {
@@ -83,6 +85,7 @@ object Approvals {
         val app = context.applicationContext
         appContext = app
         val agent = kotlin.coroutines.coroutineContext[dev.phonemcp.agent.AgentCall]?.name
+        val who = dev.phonemcp.link.callerName()
         // Each agent gets its own prompt: one "Allow once" must not also let another agent (on a screen the
         // user can't see) go ahead with the same request.
         val key = (sessionKey ?: (title + "\n" + detail)) + "\u0001" + (agent ?: "")
@@ -97,7 +100,7 @@ object Approvals {
             if (existing != null) {
                 entry = existing
             } else {
-                val req = ApprovalRequest(nextId++, title, detail, sessionKey, now, agent)
+                val req = ApprovalRequest(nextId++, title, detail, sessionKey, now, agent, who)
                 entry = Entry(req, key, CompletableDeferred())
                 queue.add(entry)
                 created = true
@@ -138,6 +141,12 @@ object Approvals {
             }
         }
         return null
+    }
+
+    /** Brings the open prompt back, if the user left it for another app. */
+    fun showAgain() {
+        val app = appContext ?: return
+        synchronized(lock) { queue.firstOrNull() }?.let { show(app, it) }
     }
 
     fun decide(id: Long, decision: Decision) {
@@ -186,7 +195,7 @@ object Approvals {
             )
             val n = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(dev.phonemcp.R.drawable.ic_stat)
-                .setContentTitle("Claude is asking for permission")
+                .setContentTitle("${entry.req.who} is asking for permission")
                 .setContentText(entry.req.title)
                 .setContentIntent(pi)
                 .setAutoCancel(false)

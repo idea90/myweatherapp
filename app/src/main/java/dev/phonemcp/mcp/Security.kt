@@ -30,15 +30,17 @@ object Secrets {
  * Limitation for now: a fixed list of package names. Banking apps differ by country and bank, so they
  * are not listed; the full design has an editable per-app allowlist instead.
  */
-class AppGuard(private val blocked: Set<String>) {
+class AppGuard(private val blocked: Set<String>, private val connected: () -> Set<String> = { emptySet() }) {
     fun reasonBlocked(pkg: String?): String? = when {
         pkg == null -> null
-        pkg in blocked -> "The app in front ($pkg) is on Phone MCP's block list, so Claude can't see or control it. Ask the user to switch apps."
+        pkg in blocked -> "The app in front ($pkg) is on Phone MCP's block list, so it can't be seen or controlled. Ask the user to switch apps."
+        // The AI's own chat app: it could answer the questions meant for the user, or read their API keys.
+        pkg in connected() -> "The app in front ($pkg) is an AI app connected to Phone MCP, which is off limits. Use open_app to go to another app."
         else -> null
     }
 
     companion object {
-        fun default(ownPackage: String) = AppGuard(setOf(
+        fun default(ownPackage: String, connected: () -> Set<String> = { emptySet() }) = AppGuard(setOf(
             ownPackage,
             // Root and privilege managers
             "com.topjohnwu.magisk", "io.github.huskydg.magisk", "me.weishu.kernelsu", "com.rifsxd.ksunext",
@@ -52,6 +54,6 @@ class AppGuard(private val blocked: Set<String>) {
             "com.google.android.apps.authenticator2", "com.azure.authenticator", "com.authy.authy", "com.twofasapp",
             // System settings (would let Claude change permissions)
             "com.android.settings",
-        ))
+        ), connected)
     }
 }

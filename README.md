@@ -3,12 +3,12 @@
 An Android app that runs an [MCP](https://modelcontextprotocol.io) server on your phone, so Claude can see and control it.
 You turn on the **Server** switch, copy the URL, and add it in Claude as a custom connector.
 
-Version 0.8.9. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
+Version 0.9.0. The core (screen, input, apps, tunnels) is tested on a rooted Pixel 9 (crDroid) with Claude's custom
 connectors. Newer parts (notifications, per-app access with on-phone approvals, background screen, fast screen reading,
 orange border) passed a first test on the phone; approval prompts and floating windows (0.6.0) are not yet tested (see [Tested on the phone](#tested-on-the-phone)).
 0.7.0 (Shizuku, takeover detection, notification buttons and replies, clipboard, files, shell, logcat, settings, macros,
 the saved activity log, your own domain, sign-in) passed a first test through Shizuku. 0.8.0 (fewer screenshots, the
-status label, Claude's cursor, the animated border) builds and passes its unit tests but hasn't run on a phone yet. 0.8.5 (dark Material 3 Expressive look, sub-agents and the agents window) passed a first test on the phone with root: the cursor, agent screens, opening apps and taps there worked. 0.8.6 fixed opening apps on agent screens (tested: Chrome opens a fresh window and loads pages). 0.8.7's panes were smooth on the phone and Clock read fine beside a second agent. 0.8.8 fixes what was left (Chrome stuck on its logo on an agent screen, and the server stalling while an app is stuck) and hasn't run on a phone yet. 0.8.9 is a sweep of sub-agent bugs (agents left open when a chat ends, reopening an app behind another, two agents reading at once, the agents window after rotation or a service restart) and hasn't run on a phone yet.
+status label, Claude's cursor, the animated border) builds and passes its unit tests but hasn't run on a phone yet. 0.8.5 (dark Material 3 Expressive look, sub-agents and the agents window) passed a first test on the phone with root: the cursor, agent screens, opening apps and taps there worked. 0.8.6 fixed opening apps on agent screens (tested: Chrome opens a fresh window and loads pages). 0.8.7's panes were smooth on the phone and Clock read fine beside a second agent. 0.8.8 fixes what was left (Chrome stuck on its logo on an agent screen, and the server stalling while an app is stuck) and hasn't run on a phone yet. 0.8.9 is a sweep of sub-agent bugs (agents left open when a chat ends, reopening an app behind another, two agents reading at once, the agents window after rotation or a service restart) and hasn't run on a phone yet. 0.9.0 lets chat apps on the same phone connect directly. It was tested on a virtual phone (Android 12, test-only root) with a stand-in chat app: connecting, the questions for apps and risky buttons, screen video, and pausing on touch. It hasn't run on a real phone, with Shizuku, or with a real AI yet.
 
 ## What works
 
@@ -48,6 +48,34 @@ status label, Claude's cursor, the animated border) builds and passes its unit t
 - Touching inside an agent's pane (you watch and answer approvals; the agent does the tapping), and approval prompts for agents still also open the full-screen prompt.
 - Touching and typing inside the background screen's floating window. That window is drawn by Android's "simulate secondary display" feature, which doesn't pass touches on; you can drag it and pinch it bigger, up to the full screen. Making it touchable means drawing the second screen in Phone MCP's own window instead.
 - Reading text from pictures on the phone (OCR). Google's on-device text recognition would add Google libraries that report usage, so it's left out for now.
+
+## Apps on the same phone
+
+An AI chat app on this phone, such as Hoppi, can use Phone MCP directly: no tunnel, and no address to copy. New in 0.9.0.
+
+What the user sees: the app opens "Let Hoppi control this phone?" in Phone MCP, they tap **Allow** once, and Phone MCP starts without
+a tunnel. Connected apps are listed in Phone MCP with a **Disconnect** button.
+
+How an app connects (its manifest needs `<queries><package android:name="dev.phonemcp"/></queries>`, and plain HTTP allowed for `127.0.0.1`):
+
+1. `startActivityForResult` with action `dev.phonemcp.action.CONNECT_APP` and package `dev.phonemcp`. `RESULT_OK` means allowed and starting.
+   The same screen turns Phone MCP on again later. Phone MCP remembers the app's package and signing certificate.
+2. Bind the service `dev.phonemcp.action.LOCAL_LINK` (package `dev.phonemcp`) and send its `Messenger` a message with `what = 1` and a `replyTo`.
+   The answer's data has `version` (1), `state` (`not_connected`, `stopped`, `starting`, `paused` or `running`), sometimes `message`,
+   and, while the server runs, `url` and `token`.
+3. Talk MCP to `url` with `Authorization: Bearer <token>`. Each question replaces the token before it, and stopping the server ends it,
+   so ask at the start of a task and don't save it. A 401 means: ask again.
+4. For an AI that can watch video, add `?view=video` to the address. `screenshot`, `screenshot_after` and `include_screenshot` then return
+   a short MP4 (H.264, no sound, about 3 pictures a second) as an embedded resource, instead of a JPEG.
+
+What is different from Claude's connector:
+
+- Every app asks first, once until Phone MCP stops, even one set to Allow. The home screen doesn't ask.
+- A tap on something labelled send, post, pay, buy, delete and the like asks every time, and so does Enter outside search and address fields.
+  This goes by the label, in about 15 languages. It is a safety net, **not a guarantee**: buttons without a label, other languages and
+  swipe-to-pay sliders get through.
+- Connected apps are off limits to every AI, so it can't answer its own questions there. Touching the phone while one is in front isn't a takeover.
+- `run_shell`, `read_logcat`, macros and agent screens aren't offered.
 
 ## Install
 
@@ -246,6 +274,9 @@ app/src/main/java/dev/phonemcp/
   clip/                 clipboard read through an invisible window
   macro/                macro steps, recorder and storage (unit tested)
   activity/             saved activity log with thumbnails (unit tested)
+  link/                 apps on this phone: the Allow screen, the service they ask for the address, their passes, risky buttons (unit tested)
+  device/AppTools.kt    what is different for those apps
+  device/ScreenClip.kt  pictures to MP4
   oauth/                built-in OAuth server for sign-in (unit tested) and its browser pages
   a11y/                 accessibility service: fast UI tree and screenshots on any display, wait for text, and clicks / text / scrolls while a floating window is open
   display/              background screen (simulated secondary display through root)

@@ -1,5 +1,7 @@
 package dev.phonemcp.mcp
 
+import dev.phonemcp.link.Caller
+import dev.phonemcp.link.LinkBook
 import dev.phonemcp.oauth.AuthRequest
 import dev.phonemcp.oauth.AuthStatus
 import dev.phonemcp.oauth.AuthorizeOutcome
@@ -22,6 +24,7 @@ import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -33,6 +36,8 @@ import kotlinx.serialization.json.put
  *
  * Sign-in mode ([oauth] set): the MCP endpoint is /mcp and needs a Bearer token from the built-in OAuth
  * server, which also answers the discovery, registration, authorize and token endpoints.
+ *
+ * Apps connected on this phone ([links] set) use /local with the pass they were given, in either mode.
  */
 class HttpServer(
     private val port: Int,
@@ -44,6 +49,9 @@ class HttpServer(
     private val publicBase: () -> String? = { null },
     /** A sign-in started: ask the user on the phone, then call [OAuthServer.decide]. */
     private val onAuthorize: (AuthRequest) -> Unit = {},
+    private val links: LinkBook? = null,
+    /** Answers connected apps; the argument says whether the AI watches video instead of screenshots. */
+    private val appHandler: (video: Boolean) -> McpHandler = { handler },
 ) {
     private var server: EmbeddedServer<*, *>? = null
 
@@ -58,6 +66,7 @@ class HttpServer(
     }
 
     private suspend fun serve(call: ApplicationCall) {
+        if (links != null && call.request.path() == LinkBook.PATH && LinkBook.isLocalHost(call.request.headers["Host"])) return serveApp(call, links)
         val o = oauth
         if (o != null) return serveSignIn(call, o)
         if (!Secrets.pathMatches(call.request.path(), secret())) {
@@ -75,7 +84,18 @@ class HttpServer(
         return true
     }
 
-    private suspend fun serveMcp(call: ApplicationCall) {
+    private suspend fun serveApp(call: ApplicationCall, links: LinkBook) {
+        val app = links.appFor(call.request.headers["Authorization"])
+        if (app == null) {
+            call.response.header("WWW-Authenticate", "Bearer")
+            call.respond(HttpStatusCode.Unauthorized, "")
+            return
+        }
+        val video = call.request.queryParameters["view"] == "video"
+        withContext(Caller(app.pkg, app.name, video)) { serveMcp(call, appHandler(video)) }
+    }
+
+    private suspend fun serveMcp(call: ApplicationCall, handler: McpHandler = this.handler) {
         onRequest()
         when (call.request.httpMethod) {
             HttpMethod.Post -> {
